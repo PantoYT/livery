@@ -111,10 +111,26 @@ def setup(args: list[str]) -> None:
         if p:
             data["termwall"] = str(Path(p).parent)
 
+    # 5. RGB through OpenRGB (its SDK server on 127.0.0.1:6742)
+    import socket
+    try:
+        socket.create_connection(("127.0.0.1", 6742), timeout=0.5).close()
+        orgb_up = True
+    except OSError:
+        orgb_up = False
+    leds = data.setdefault("leds", [])
+    print("\nRGB: OpenRGB (openrgb.org) colors RAM, motherboard, fans… — it must run with "
+          "Settings → SDK Server → Start server" + ("  (found it running)" if orgb_up else ""))
+    want = ask("Color your RGB with OpenRGB? (y/n)", "y" if orgb_up or "openrgb" in leds else "n").lower()
+    if want.startswith("y") and "openrgb" not in leds:
+        leds.append("openrgb")
+    elif want.startswith("n") and "openrgb" in leds:
+        leds.remove("openrgb")
+
     save_json(PACKS, validate(data))
     print(f"\nsaved {PACKS}")
 
-    # 5. first pack
+    # 6. first pack
     if not data["packs"]:
         pic = ask("\nA picture for your first pack (paste a path, Enter = later)")
         if pic and Path(pic).is_file():
@@ -124,7 +140,7 @@ def setup(args: list[str]) -> None:
         elif pic:
             print(f"  not a file: {pic} — later: livery image NAME FILE {data['hotkeys'][0]}")
 
-    # 6. what's next
+    # 7. what's next
     print("\nNext:")
     if not shutil.which("ffmpeg"):
         print("  · videos and baking need ffmpeg — install.ps1 -Ffmpeg gets it (optional)")

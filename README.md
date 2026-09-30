@@ -161,7 +161,7 @@ switch and it recolors within a second. To hook it up:
 1. Download termwall (Code → Download ZIP) anywhere, `pip install psutil`, and start its API
    (`termwall-api.vbs`, or put a shortcut to it in `shell:startup`).
 2. In Wallpaper Engine: Open wallpaper → Open from file → termwall's `index.html` → pick the
-   monitor (or `livery place PACK side C:\path	ermwall\index.html` / a screen `default`).
+   monitor (or `livery place PACK side C:/path/termwall/index.html`, or a screen `default`).
 3. Tell livery where it is: `livery setup` asks, or `"termwall": "C:/path/to/termwall"` in
    packs.json. A termwall folder next to livery's is found by itself.
 

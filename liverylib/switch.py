@@ -1,0 +1,558 @@
+"""Switching a pack: palette, LEDs, the cover under WE, posters, the WE call."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from . import config
+from .config import *  # noqa: F401,F403
+from .page import *  # noqa: F401,F403
+
+
+def apply_leds(data: dict, pack: dict) -> str:
+    """LED plugins from packs.json ("leds": ["openrgb", "wled", ...]). Each plugin shows the
+    palette role from "led_roles" (default: accent), e.g. {"wled": "secondary"}. OpenRGB
+    zones can get their own role and a channel-order fix via "openrgb_zones":
+    {"DEVICE": {"ZONE": {"role": "secondary", "order": "brg"}}}. Built in: openrgb, wled;
+    any other name is a plugin file (integrations/NAME.py or LIVERY_HOME/plugins/NAME.py)
+    with led(color, data) or set_color(color). Every plugin is optional and can never block
+    a switch."""
+    roles = data.get("led_roles") or {}
+
+    def one(name: str) -> str:  # plugins run side by side, so the slowest sets the pace
+        try:
+            color = role_color(pack, roles.get(name, "accent"))
+            if name == "openrgb":  # the LED driver: RAM, motherboard, whatever OpenRGB detected
+                import orgb
+                zones = {dev: {z: {"color": role_color(pack, v.get("role", "accent")), "order": v.get("order")}
+                               for z, v in zs.items()}
+                         for dev, zs in (data.get("openrgb_zones") or {}).items()}
+                orgb.set_color(color, zones=zones)
+            elif name == "wled":  # WLED strip over its JSON API; host in packs.json "wled": {"host": ...}
+                import wled
+                host = (data.get("wled") or {}).get("host")
+                if not host:
+                    raise ValueError('set "wled": {"host": "192.168.x.y"} in packs.json')
+                wled.set_color(host, color, bri=(data.get("wled") or {}).get("bri"))
+            else:  # a plugin file: your own device, e.g. a keyboard with a vendor protocol
+                from .apps import load_plugin
+                mod = load_plugin(name)
+                if hasattr(mod, "led"):
+                    mod.led(color, data)
+                elif hasattr(mod, "set_color"):
+                    mod.set_color(color)
+                else:
+                    raise ValueError(f"plugin {name} has no led(color, data) or set_color(color)")
+            return f"{name} {color}"
+        except Exception as e:
+            return f"{name} error: {e}"
+
+    from concurrent.futures import ThreadPoolExecutor
+    names = list(data.get("leds", []))
+    if not names:
+        return "no plugins"
+    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        return ", ".join(pool.map(one, names))
+
+def leds_off(data: dict) -> str:
+    """LEDs that outlive the PC go dark at shutdown/logoff/sleep. Only WLED: it has its own
+    power, while the motherboard, RAM and keyboard lose theirs with the PC anyway."""
+    if "wled" not in data.get("leds", []):
+        return "nothing to turn off"
+    host = (data.get("wled") or {}).get("host")
+    if not host:
+        return "wled: no host"
+    try:
+        import wled
+        wled.turn_off(host)
+        return "wled off"
+    except Exception as e:
+        return f"wled off error: {e}"
+
+def apply_theme(pack: dict) -> Path:
+    """Palette → termwall/theme.json; the API hands it to the page, which swaps CSS variables.
+    termwall is optional: without its folder there is nothing to recolor."""
+    out = termwall_dir() / "theme.json"
+    if not out.parent.is_dir():
+        return out
+    save_json(out, {k: pack["theme"][k] for k in THEME_KEYS})
+    return out
+
+POSTERS = STATE / "posters"
+
+POSTER_SETTLE = 20.0  # seconds a WE pack must be on screen before its frame is trusted
+
+def poster_path(wallpaper: str) -> Path:
+    """A WE pack's poster, keyed by the wallpaper file — a pack that changes its wallpaper
+    (or is renamed) never shows a stale frame."""
+    import hashlib
+    key = os.path.normcase(os.path.normpath(wallpaper)).encode("utf-8")
+    return POSTERS / (hashlib.sha1(key).hexdigest()[:16] + ".png")
+
+def capture_poster(pack: dict) -> str:
+    """Grab the live wallpaper on the main monitor as the pack's poster — only when nothing
+    covers that monitor and the frame is not a flat color (WE loading/paused/cover). The
+    caller makes sure this pack's wallpaper is the one on screen and has settled."""
+    import winwall
+    dw = winwall.DesktopWallpaper()
+    try:
+        rect = max(dw.monitors(), key=lambda m: m["area"])["rect"]
+    finally:
+        dw.close()
+    if blocking := winwall.covering_windows(rect):
+        return "covered by " + ", ".join(blocking[:3])
+    w, h, px = winwall.grab(rect)
+    if winwall.is_flat(px):
+        return "flat frame (WE not drawing yet)"
+    if winwall.covering_windows(rect):  # something popped up during the grab
+        return "covered during the grab"
+    out = winwall.write_png(poster_path(pack["wallpaper"]), w, h, px)
+    return f"poster {w}×{h} → {out.name}"
+
+def cover(pack: dict, entry: dict | None = None, display: int | None = None) -> str:
+    """Windows wallpaper under WE during a reload: the screen's image, its poster (a frame of
+    the WE wallpaper) or the pack's background color. Without a display number: the largest
+    monitor (the main screen of older setups)."""
+    try:
+        import winwall
+        entry = entry if entry is not None else pack
+        img = entry.get("image")
+        poster = poster_path(entry["wallpaper"]) if not img and entry.get("wallpaper") else None
+        if img:
+            path = img
+        elif poster and poster.exists():
+            path = str(poster)
+        else:
+            path = str(winwall.solid_bmp(pack["theme"]["bg"],
+                                         STATE / f"solid-{pack['theme']['bg'].lstrip('#')}.bmp"))
+        set_windows_wallpaper(path, display)
+        return "cover: " + ("image" if img else "poster" if path == str(poster) else "color")
+    except Exception as e:  # cosmetic — must never block a switch
+        return f"cover failed ({e})"
+
+
+def set_windows_wallpaper(path: str, display: int | None = None) -> None:
+    """Windows' own wallpaper on one display (by its rectangle), or on the largest one."""
+    import winwall
+    from .screens import rect_of
+    dw = winwall.DesktopWallpaper()
+    try:
+        mons = dw.monitors()
+        rect = rect_of(display) if display is not None else None
+        if rect is None:
+            idx = max(mons, key=lambda m: m["area"])["index"]
+        else:  # the monitor whose rectangle overlaps this display's the most
+            def overlap(m):
+                l, t, r, b = m["rect"]
+                return max(0, min(r, rect[2]) - max(l, rect[0])) * max(0, min(b, rect[3]) - max(t, rect[1]))
+            idx = max(mons, key=overlap)["index"]
+        dw.set(path, idx)
+    finally:
+        dw.close()
+
+
+HOST_STATE = STATE / "host.json"  # what each engine was last told to show, per screen
+
+
+def _host_state() -> dict:
+    try:
+        return json.loads(HOST_STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def host_name(data: dict | None = None) -> str:
+    """The wallpaper engine: "we", "lively" or "windows" ("host" is the older key)."""
+    try:
+        data = data if data is not None else load_packs()
+    except (OSError, ValueError):
+        return "we"
+    return engine_of(data)
+
+
+# ─── Lively ──────────────────────────────────────────────────────────────────
+#
+# Measured on Lively 2.2 (Microsoft Store build): its CLI (`Lively.exe setwp --file X
+# --monitor N`) refuses to import an HTML file ("Unsupported command import file") but sets
+# any FOLDER inside its library. So livery writes its page (or a pointer to your page) as a
+# library folder with a LivelyInfo.json (Type 1 = web) and sets that folder. Lively serves
+# it from its own https virtual host; the page still reaches 127.0.0.1. The Store build
+# sees %LOCALAPPDATA%\Lively Wallpaper but its files really live in its package folder.
+
+LIVELY_PKG = "12030rocksdanister.LivelyWallpaper"
+CREATE_NO_WINDOW = 0x08000000
+
+
+def lively_data_dir() -> tuple[Path, Path] | None:
+    """(Lively's data folder as Lively sees it, the same folder on disk), or None."""
+    local = Path(os.environ.get("LOCALAPPDATA", ""))
+    virtual = local / "Lively Wallpaper"
+    packages = local / "Packages"
+    if packages.is_dir():
+        for d in sorted(packages.glob(LIVELY_PKG + "_*")):
+            real = d / "LocalCache" / "Local" / "Lively Wallpaper"
+            if (real / "Settings.json").exists():
+                return virtual, real  # Store (MSIX) build: writes are redirected here
+    if (virtual / "Settings.json").exists():
+        return virtual, virtual
+    return None
+
+
+def lively_library() -> tuple[Path, Path]:
+    """(the wallpapers folder as Lively sees it, the same folder on disk)."""
+    dd = lively_data_dir()
+    if dd is None:
+        raise RuntimeError("Lively not found — install Lively Wallpaper (free) and start it once")
+    virtual, real = dd
+    wd = Path(json.loads((real / "Settings.json").read_text(encoding="utf-8-sig")).get("WallpaperDir")
+              or virtual / "Library")
+    try:
+        real_wd = real / wd.relative_to(virtual)
+    except ValueError:
+        real_wd = wd  # a library moved elsewhere by the user: same path for both
+    return wd / "wallpapers", real_wd / "wallpapers"
+
+
+def lively_exe(data: dict | None = None) -> Path | None:
+    """$LIVERY_LIVELY_EXE, "lively_exe" in packs.json, Lively/Livelycu on PATH, the installer's
+    folder, else the Store build's (asked from Windows once, then remembered)."""
+    import shutil
+    if os.environ.get("LIVERY_LIVELY_EXE"):
+        return Path(os.environ["LIVERY_LIVELY_EXE"])
+    if data and data.get("lively_exe"):
+        return Path(data["lively_exe"])
+    for name in ("Livelycu", "Lively"):
+        if found := shutil.which(name):
+            return Path(found)
+    for base in (os.environ.get("LOCALAPPDATA", "") + r"\Programs", os.environ.get("ProgramFiles", ""),
+                 os.environ.get("ProgramFiles(x86)", "")):
+        for sub in (r"Lively Wallpaper\Lively.exe", r"Lively Wallpaper\Build\Lively.exe"):
+            if base and (inst := Path(base) / sub).exists():
+                return inst
+    if found := _lively_from_registry():
+        return found
+    cache = STATE / "lively_exe.txt"
+    try:
+        p = Path(cache.read_text(encoding="utf-8").strip())
+        if p.exists():
+            return p
+    except OSError:
+        pass
+    try:  # WindowsApps can't be listed, but Windows knows where the package is
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", f"(Get-AppxPackage {LIVELY_PKG}).InstallLocation"],
+                           capture_output=True, text=True, timeout=20, creationflags=CREATE_NO_WINDOW)
+        loc = r.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        loc = ""
+    if loc and (exe := Path(loc) / "Build" / "Lively.exe").exists():
+        STATE.mkdir(parents=True, exist_ok=True)
+        cache.write_text(str(exe), encoding="utf-8")
+        return exe
+    return None
+
+
+def _lively_from_registry() -> Path | None:
+    """The installer build wherever it was installed: Windows' own list of installed programs
+    (the Uninstall keys) knows its folder."""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    subs = (r"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+            r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall")
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for sub in subs:
+            try:
+                key = winreg.OpenKey(root, sub)
+            except OSError:
+                continue
+            with key:
+                for i in range(winreg.QueryInfoKey(key)[0]):
+                    try:
+                        with winreg.OpenKey(key, winreg.EnumKey(key, i)) as app:
+                            name = str(winreg.QueryValueEx(app, "DisplayName")[0])
+                            if "lively" not in name.lower():
+                                continue
+                            dirs = []
+                            for value in ("InstallLocation", "DisplayIcon"):
+                                try:
+                                    v = str(winreg.QueryValueEx(app, value)[0]).strip().strip('"').split(",")[0]
+                                except OSError:
+                                    continue
+                                if v:
+                                    dirs.append(Path(v) if value == "InstallLocation" else Path(v).parent)
+                            for d in dirs:
+                                for exe in (d / "Lively.exe", d / "Build" / "Lively.exe"):
+                                    if exe.exists():
+                                        return exe
+                    except OSError:
+                        continue
+    return None
+
+
+def lively_command(exe: Path, file: str, monitor: int) -> list[str]:
+    # Lively's documented CLI: setwp --file <library folder> --monitor <its screen index>
+    return [str(exe), "setwp", "--file", file, "--monitor", str(monitor)]
+
+
+def lively_info(title: str, file: str, absolute: bool) -> dict:
+    return {"AppVersion": "1.0.0.0", "Title": title, "Desc": "livery", "Author": "livery", "License": "",
+            "Contact": "https://github.com/PantoYT/livery", "Type": 1, "FileName": file, "Arguments": None,
+            "IsAbsolutePath": absolute}
+
+
+def lively_folder(screen: str, kind: str, path: str, real_lib: Path) -> str:
+    """Write the library folder for this screen's content; returns the folder's name."""
+    import hashlib
+    if kind in ("image", "video", "web"):  # livery's own page, which swaps images, videos, web wallpapers
+        name = f"livery-{screen}"
+        folder = real_lib / name
+        install_page(folder, screen)
+        info = lively_info(f"livery {screen}", "index.html", False)
+    else:  # "page": your HTML wallpaper (termwall…), pointed at where it lives
+        name = "livery-page-" + hashlib.sha1(os.path.normcase(path).encode()).hexdigest()[:10]
+        folder = real_lib / name
+        folder.mkdir(parents=True, exist_ok=True)
+        info = lively_info(Path(path).parent.name or "page", str(Path(path)), True)
+    text = json.dumps(info, indent=2) + "\n"
+    f = folder / "LivelyInfo.json"
+    if not f.exists() or f.read_text(encoding="utf-8") != text:
+        f.write_text(text, encoding="utf-8")
+    return name
+
+
+def show_lively(screen: str, scr: dict, kind: str, path: str, data: dict, dry_run: bool) -> str:
+    if kind == "wallpaper":
+        return "Lively can't play Wallpaper Engine projects — bake the scene (livery bake NAME)"
+    virt_lib, real_lib = lively_library()
+    name = lively_folder(screen, kind, path, real_lib)
+    target = str(virt_lib / name)
+    exe = lively_exe(data)
+    cmd = lively_command(exe or Path("Lively.exe"), target, scr["lively"])
+    if dry_run:
+        return "Lively: " + subprocess.list2cmdline(cmd)
+    st = _host_state()
+    if st.get("lively", {}).get(screen) == target and isinstance(st.get("lively"), dict):
+        return "no Lively reload"
+    if exe is None:
+        return "Lively.exe not found — set \"lively_exe\" in packs.json"
+    subprocess.run(cmd, check=False, timeout=30, creationflags=CREATE_NO_WINDOW)
+    lv = st.get("lively") if isinstance(st.get("lively"), dict) else {}
+    lv[screen] = target
+    save_json(HOST_STATE, {**st, "lively": lv})
+    return "Lively: set"
+
+
+def lively_close(screen: str, scr: dict, data: dict) -> str:
+    """Take Lively off one screen (a pack there plays in WE now) — WE shows through."""
+    exe = lively_exe(data)
+    st = _host_state()
+    lv = st.get("lively") if isinstance(st.get("lively"), dict) else {}
+    lv.pop(screen, None)
+    save_json(HOST_STATE, {**st, "lively": lv})
+    if exe is None:
+        return "Lively.exe not found"
+    subprocess.run([str(exe), "closewp", "--monitor", str(scr["lively"])], check=False, timeout=30,
+                   creationflags=CREATE_NO_WINDOW)
+    return "Lively closed"
+
+
+# ─── Wallpaper Engine and Windows ────────────────────────────────────────────
+
+def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dict, dry_run: bool) -> str:
+    """WE is called only when the project on that monitor changes: images and videos all live
+    in the screen's one livery project, whose page swaps them."""
+    if kind in ("image", "video", "web"):
+        project_page = page_path() if screen == "main" else we_projects() / f"{PROJECT}-{screen}" / "index.html"
+        wall = str(project_page if dry_run else ensure_project(screen=screen))
+    else:
+        wall = path
+    exe = we_exe()
+    try:
+        if same_path(we_current(exe.parent / "config.json").get(scr["we"], ""), wall):
+            return "no WE reload"
+    except (OSError, ValueError, RuntimeError, KeyError):
+        pass  # can't read it — set it blindly
+    cmd = we_command(exe, scr["we"], wall)
+    if dry_run:
+        return "WE: " + subprocess.list2cmdline(cmd)
+    if not exe.exists():
+        return f"{exe} not found — set LIVERY_WE_EXE, or use another engine (livery engine lively|windows)"
+    glass = open_glass(scr["n"])
+    if glass is None:  # no glass: the Windows wallpaper underneath hides WE's loading instead
+        note = cover(pack, entry, scr["n"])
+        subprocess.run(cmd, check=False, timeout=30)
+        return f"WE reload ({note})"
+    forget_shown(screen)  # an old "shown" of the same pack would lift the glass before WE reloads
+    if kind not in ("image", "video", "web"):
+        # While WE swaps its window the Windows wallpaper shows through for a moment; a stale
+        # picture there looked "drawn" to the watcher. A flat color is ignored as a loading frame.
+        try:
+            import winwall
+            set_windows_wallpaper(str(winwall.solid_bmp(pack["theme"]["bg"],
+                                                        STATE / f"solid-{pack['theme']['bg'].lstrip('#')}.bmp")), scr["n"])
+        except Exception:
+            pass
+    subprocess.run(cmd, check=False, timeout=30)
+    waited = settle(screen, kind, glass)
+    try:
+        data = load_packs()
+    except (OSError, ValueError):
+        data = {}
+    glass.fade(transition_of(pack, data)["ms"] if kind in ("image", "video", "web") else
+               int(data.get("glass_fade_ms", 500)))
+    return f"WE reload under glass ({waited})"
+
+
+def open_glass(display: int):
+    """A still of the monitor over the wallpaper layer while WE reloads (winwall.Glass), or
+    None: no WE window there, "glass": false in packs.json, or anything going wrong."""
+    try:
+        forced = os.environ.get("LIVERY_GLASS")  # "1"/"0" overrides packs.json for one run
+        if forced == "0" or forced != "1" and load_packs().get("glass", True) is False:
+            return None
+        import winwall
+        from .screens import rect_of
+        rect = rect_of(display)
+        if rect is None:
+            return None
+        g = winwall.Glass(rect)
+        return g if g.open() else None
+    except Exception:
+        return None  # cosmetic — a switch never waits on it
+
+
+def forget_shown(screen: str) -> None:
+    try:
+        done = json.loads(SHOWN.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if done.pop(screen, None) is not None:
+        save_json(SHOWN, done)
+
+
+def settle(screen: str, kind: str, glass=None) -> str:
+    """How long the glass stays: until livery's page reports the new picture is up (images,
+    videos, web); for a WE scene, until the glass sees it drawn underneath (the glass is
+    excluded from screen capture), else after "scene_settle_ms"."""
+    import time
+    if kind in ("image", "video", "web"):
+        try:
+            want = (json.loads(config.CURRENT.read_text(encoding="utf-8")).get("screens") or {}).get(screen, {}).get("version")
+        except (OSError, ValueError):
+            want = None
+        t0 = time.monotonic()
+        while want and time.monotonic() - t0 < 6:
+            try:
+                if json.loads(SHOWN.read_text(encoding="utf-8")).get(screen) == want:
+                    return f"page up after {time.monotonic() - t0:.1f} s"
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.05)
+        return "page didn't report — lifted after 6 s"
+    if glass is not None:
+        seen = glass.wait_changed(timeout=3.0)
+        if seen is not None:
+            time.sleep(0.08)  # one more frame: the first changed one can be half drawn
+            return f"scene seen after {seen:.2f} s"
+        return "scene not seen in 3 s"
+    try:
+        ms = int(load_packs().get("scene_settle_ms", 1200))
+    except (OSError, ValueError):
+        ms = 1200
+    time.sleep(ms / 1000)
+    return f"scene given {ms} ms"
+
+
+def show_windows(scr: dict, kind: str, path: str, dry_run: bool) -> str:
+    if kind != "image":
+        return f"the windows engine shows images only — a {kind} needs lively or we (livery engine lively)"
+    if dry_run:
+        return f"Windows wallpaper on display {scr['n']}: {path}"
+    set_windows_wallpaper(path, scr["n"])
+    return "Windows wallpaper set"
+
+
+def apply_wallpaper(monitor: str, pack: dict, dry_run: bool = False) -> str:
+    """Every screen the pack mentions, through the engine in packs.json ("engine")."""
+    from .screens import displays, pack_screens, screen_map, shown
+    try:
+        data = load_packs()
+    except (OSError, ValueError):
+        data = {"monitor": monitor}
+    entries = pack_screens(pack, data)
+    if not entries:
+        return "no wallpaper in pack"
+    try:
+        present = displays()
+    except Exception:
+        present = []
+    smap = screen_map(data, present)
+    engine = pack.get("engine") or engine_of(data)
+    notes = []
+    for sname, entry in entries.items():
+        scr = smap.get(sname)
+        what = shown(entry)
+        if pack.get("engine") == "we" and entry.get("wallpaper"):
+            what = ("wallpaper", entry["wallpaper"])  # the pack asked for WE itself: the live scene, not its baked loop
+        if scr is None or what is None:
+            notes.append(f"{sname}: no such screen" if scr is None else f"{sname}: nothing to show")
+            continue
+        kind, path = what
+        try:
+            if engine == "lively":
+                note = show_lively(sname, scr, kind, path, data, dry_run)
+            elif engine == "windows":
+                note = show_windows(scr, kind, path, dry_run)
+            else:
+                note = show_we(sname, scr, kind, path, entry, pack, dry_run)
+                if not dry_run and sname in (_host_state().get("lively") or {}):
+                    note += "; " + lively_close(sname, scr, data)  # Lively sat on top of WE here
+        except Exception as e:  # one screen must never stop the others
+            note = f"error: {e}"
+        notes.append(note if len(entries) == 1 else f"{sname}: {note}")
+    return "; ".join(notes)
+
+def apply(name: str, dry_run: bool = False) -> None:
+    data = load_packs()
+    if name not in data["packs"]:
+        sys.exit(f"no pack {name!r}; there are: {', '.join(data['packs'])}")
+    p = data["packs"][name]
+    print(f"▶ {name}")
+    if dry_run:
+        print("  termwall:", termwall_dir() / "theme.json", p["theme"])
+    else:
+        write_current(name, p)
+        print("  termwall:", apply_theme(p))
+        print("  led:", apply_leds(data, p))
+        if data.get("apps"):
+            from .apps import apply_apps
+            print("  apps:", apply_apps(data, p))
+    print(f"  wallpaper {data['monitor']}:", apply_wallpaper(data["monitor"], p, dry_run))
+
+def cmd_poster(name: str, wait: float = 60.0) -> None:
+    """Re-grab a WE pack's poster: the pack must be on the main monitor; waits (up to `wait`
+    seconds) for the monitor to be uncovered, e.g. after Win+D."""
+    import time
+    data = load_packs()
+    p = data["packs"].get(name)
+    if p is None:
+        sys.exit(f"no pack {name!r}")
+    if not p.get("wallpaper"):
+        sys.exit(f"{name} is shown by the livery page — its own file is the cover")
+    if not same_path(we_current(we_exe().parent / "config.json").get(data["monitor"], ""), p["wallpaper"]):
+        sys.exit(f"{name} is not on {data['monitor']} now — switch to it first")
+    end = time.monotonic() + wait
+    note = capture_poster(p)
+    if not note.startswith("poster"):
+        print(f"{note} — show the desktop (Win+D), waiting up to {wait:.0f} s…")
+    while not note.startswith("poster") and time.monotonic() < end:
+        time.sleep(1)
+        note = capture_poster(p)
+    print(f"{name}: {note}")
+    if not note.startswith("poster"):
+        sys.exit(1)

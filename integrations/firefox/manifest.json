@@ -1,0 +1,12 @@
+{
+  "manifest_version": 2,
+  "name": "livery",
+  "version": "0.1.0",
+  "description": "Firefox in your livery pack's colors: follows the palette of the wallpaper on screen, live.",
+  "homepage_url": "https://github.com/PantoYT/livery",
+  "permissions": ["theme", "http://127.0.0.1/*"],
+  "background": {"scripts": ["background.js"]},
+  "browser_specific_settings": {
+    "gecko": {"id": "livery@pantoyt.github.io", "strict_min_version": "115.0"}
+  }
+}

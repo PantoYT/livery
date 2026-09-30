@@ -1,0 +1,122 @@
+"""livery setup — the first run as a few questions, so nobody has to edit packs.json by hand.
+
+Finds the monitors and what can show wallpapers (Wallpaper Engine, Lively — both looked up
+where Windows keeps installed programs), asks only what it can't know, remembers any path
+it had to ask for, and can make the first pack from a picture. Safe to run again: it keeps
+your packs and only changes what you answer.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from pathlib import Path
+
+from .config import *  # noqa: F401,F403
+
+
+def ask(question: str, default: str = "") -> str:
+    """One question; Enter keeps the default. Without a console (piped), the default."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return default
+    try:
+        got = input(f"{question}{f' [{default}]' if default else ''}: ").strip()
+    except EOFError:
+        return default
+    return got.strip().strip('"').strip("'") or default
+
+
+def ask_path(question: str, must_end: str) -> str | None:
+    """A file path from the user (quotes from "Copy as path" are fine); None = skipped."""
+    while True:
+        got = ask(question + " (Enter = skip)")
+        if not got:
+            return None
+        p = Path(got)
+        if p.is_dir():
+            hits = list(p.rglob(must_end))
+            if hits:
+                return str(hits[0])
+        if p.is_file() and p.name.lower() == must_end.lower():
+            return str(p)
+        print(f"  no {must_end} there — paste the full path to {must_end}, or its folder")
+
+
+def setup(args: list[str]) -> None:
+    from .screens import displays
+    from .switch import lively_exe, lively_data_dir
+    HOME.mkdir(parents=True, exist_ok=True)
+    try:
+        data = json.loads(PACKS.read_text(encoding="utf-8"))
+        print(f"livery setup — updating {PACKS}")
+    except (OSError, ValueError):
+        data = {"packs": {}}
+        print(f"livery setup — your settings go to {HOME}")
+
+    # 1. screens
+    present = displays()
+    print("\nMonitors:")
+    for d in present:
+        print(f"  {d['n']}: {d['w']}×{d['h']}{'  (Windows main display)' if d['primary'] else ''}")
+    biggest = max(present, key=lambda d: d["w"] * d["h"])["n"] if present else 1
+    main = ask("Which one shows your wallpaper packs?", str(biggest))
+    main_n = int(main) if main.isdigit() else biggest
+    data.setdefault("screens", {})["main"] = main_n
+    data["monitor"] = f"Monitor{main_n - 1}"  # Wallpaper Engine's name for it
+
+    # 2. engine
+    we = we_exe()
+    have_we = we.exists()
+    lively = lively_exe(data)
+    have_lively = lively is not None
+    print("\nFound: Wallpaper Engine " + ("yes" if have_we else "no") + ", Lively " + ("yes" if have_lively else "no"))
+    default = "we" if have_we else "lively" if have_lively else "windows"
+    print("  windows = pictures only, nothing to install · lively = free, pictures + videos + web pages ·"
+          " we = Wallpaper Engine")
+    engine = ask("Engine", default).lower()
+    if engine not in ENGINES:
+        engine = default
+    data.pop("host", None)
+    data["engine"] = engine
+    if engine == "lively" and not have_lively:
+        p = ask_path("Where is Lively.exe? (paste its path or its folder)", "Lively.exe")
+        if p:
+            data["lively_exe"] = p
+    if engine == "lively" and lively_data_dir() is None:
+        print("  start Lively once (so it creates its library), then apply a pack")
+    if engine == "we" and not have_we:
+        p = ask_path("Where is wallpaper64.exe? (Steam\\steamapps\\common\\wallpaper_engine)", "wallpaper64.exe")
+        if p:
+            data["we_exe"] = p
+
+    # 3. hotkeys
+    now = "fkeys" if (data.get("hotkeys") or [""])[0] == "F13" else "ctrl-alt"
+    print("\nHotkeys: ctrl-alt = Ctrl+Alt+1…9 (any keyboard) · fkeys = F13–F24 (macro keys) · ctrl-alt-numpad")
+    preset_name = ask("Hotkey preset", now)
+    if preset_name in PRESETS:
+        n = max(len(data.get("hotkeys") or []), DEFAULT_SLOTS)
+        data["hotkeys"] = preset(preset_name, min(n, len(PRESETS[preset_name])))
+        for p in data["packs"].values():  # keys from another preset would not validate
+            if p.get("key") and canonical(p["key"]) not in data["hotkeys"]:
+                p["key"] = None
+
+    save_json(PACKS, validate(data))
+    print(f"\nsaved {PACKS}")
+
+    # 4. first pack
+    if not data["packs"]:
+        pic = ask("\nA picture for your first pack (paste a path, Enter = later)")
+        if pic and Path(pic).is_file():
+            from .manage import add_media
+            name = "".join(c for c in Path(pic).stem.lower() if c.isalnum() or c in "-_")[:20] or "first"
+            add_media(name, Path(pic), data["hotkeys"][0])
+        elif pic:
+            print(f"  not a file: {pic} — later: livery image NAME FILE {data['hotkeys'][0]}")
+
+    # 5. what's next
+    print("\nNext:")
+    if not shutil.which("ffmpeg"):
+        print("  · videos and baking need ffmpeg — install.ps1 -Ffmpeg gets it (optional)")
+    print("  · livery listen      the hotkeys (install.ps1 sets it to start at logon)")
+    print("  · livery             the board: add pictures, Workshop wallpapers, colors")

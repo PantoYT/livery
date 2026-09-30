@@ -1,0 +1,545 @@
+"""livery — desktop packs: a wallpaper on the main monitor + a matching termwall palette + LEDs.
+
+A pack = one wallpaper on the main monitor (a Wallpaper Engine project, an image or a video),
+a 6-color palette computed from it, and what follows the palette: termwall on another monitor,
+Discord / Spotify, LEDs (OpenRGB, WLED) and your own plugins. Switch from
+the command line, the board (`livery` with no arguments) or global hotkeys.
+
+Your setup (packs.json, state/) lives in LIVERY_HOME, else next to this file if a packs.json
+is there, else %APPDATA%/livery. Start from packs.example.json.
+
+    livery setup                        first run: monitors, engine, hotkeys, a first pack
+    livery                              the pack board (TUI)
+    livery list                         packs, hotkeys, stash
+    livery apply NAME [--dry-run]       switch to a pack
+    livery add NAME [KEY] [WORKSHOP_ID] pack from a Wallpaper Engine wallpaper
+                                        (a Workshop id, or whatever is on the main monitor now)
+    livery image NAME FILE [KEY]        pack from an image or a video file (PNG/JPG/MP4/WEBM...)
+    livery bake NAME [SECONDS]          record a WE scene pack (40 s) and cut a seamless loop out of
+                                        it, so it lives in the livery project too (no WE reloads); the
+                                        listener does this by itself for new scenes
+    livery unbake NAME                  play the scene in WE again (the loop file stays)
+    livery key NAME KEY|none            move a pack to a hotkey slot, or to the stash
+    livery color NAME accent=#rrggbb    fix one color (bg/faint/dim/text/secondary/accent, led)
+    livery remove NAME                  delete a pack for good
+    livery transition NAME|all STYLE [MS]   fade, blur, zoom, slide or none (default fade 350)
+    livery at [HH:MM PACK|off]          daily schedule (livery at 07:30 sunset; livery at clear)
+    livery shuffle [MIN [POOL]|off]     a random pack now / every MIN minutes (pool: keys, all,
+                                        stash or a,b,c); any switch restarts the timer
+    livery boot [last|random|random:POOL|PACK]   the pack at logon (default: last)
+    livery apps [on|off APP]            Discord / Spotify (+ your plugins) in the pack's colors (default
+                                        look, only colors; off puts the original back);
+    livery apps intensity N [APP]       how much accent they take (0-100, all or one app)
+    livery engine [we|lively|windows]   who shows wallpapers: Wallpaper Engine, Lively (free) or
+                                        Windows itself (images only, nothing to install)
+    livery engine PACK we|lively|windows|default   one pack's own engine (a WE scene with "we"
+                                        plays live in WE even when the rest runs on Lively)
+    livery screens [name NAME N]        the monitors, their names, every engine's number
+    livery place PACK SCREEN FILE|none  what a pack shows on a screen: image, video, .html page,
+                                        web:PATH (a web wallpaper inside livery's page) or a WE
+                                        project; none = the screen's default. Warns on a clash
+    livery palette PACK [all|main|screen]  recompute the palette from every screen the pack fills
+                                        (weighted by monitor area), the main one, or what the main
+                                        screen really shows now (when a preview lies)
+    livery poster NAME                  re-grab a WE pack's poster (the frame shown while WE loads;
+                                        the listener grabs one by itself when there is none)
+    livery hotkeys [PRESET [N]]         show slots / N slots from a preset: ctrl-alt, ctrl-alt-numpad, fkeys
+    livery hotkeys set N COMBO          set slot N to any combo, e.g. ctrl+shift+f1 (count+1 adds one)
+    livery hotkeys add COMBO | remove N as many slots as you like; a removed slot's pack goes to the stash
+    livery listen                       hotkey listener (autostart: livery-listen.vbs)
+    livery selftest
+
+Taking a hotkey that another pack uses does not delete that pack — it goes to the stash.
+Standard library only (the board needs textual). Windows 10/11.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+if __name__ == "__main__" and sys.argv[1:2] == ["selftest"] and "LIVERY_HOME" not in os.environ:
+    import tempfile  # the selftest never touches your real packs.json or state/
+    os.environ["LIVERY_HOME"] = tempfile.mkdtemp(prefix="livery-selftest-")
+
+from liverylib.config import *  # noqa: F401,F403
+from liverylib.page import *  # noqa: F401,F403
+from liverylib.switch import *  # noqa: F401,F403
+from liverylib.bake import *  # noqa: F401,F403
+from liverylib.manage import *  # noqa: F401,F403
+from liverylib.listener import *  # noqa: F401,F403
+from liverylib.auto import *  # noqa: F401,F403
+from liverylib.apps import cmd_apps, merge_block, darken, brighten, to_lab, from_lab, app_names, load_plugin
+from liverylib import config
+
+
+# ─── selftest ────────────────────────────────────────────────────────────────
+
+def selftest() -> int:
+    import tempfile
+    import zipfile
+    ok = fail = 0
+
+    def check(cond, msg):
+        nonlocal ok, fail
+        if cond:
+            ok += 1
+        else:
+            fail += 1
+            print("  FAIL:", msg)
+
+    def raises(fn, msg):
+        try:
+            fn()
+            check(False, msg)
+        except (ValueError, KeyError):
+            check(True, msg)
+
+    theme = {"bg": "#171717", "accent": "#b5f4e7", "secondary": "#7faca3",
+             "text": "#939fa1", "dim": "#4b5252", "faint": "#242626"}
+    check(is_hex("#A0b1C2") and not is_hex("#123") and not is_hex("url(x)"), "color validation")
+
+    # hotkeys
+    check(parse_hotkey("F13") == (0, 0x7C, "F13"), "F13 alone is fine (not on normal keyboards)")
+    check(parse_hotkey("ctrl+alt+1") == (0x0003, 0x31, "Ctrl+Alt+1"), "ctrl+alt+1 → flags, VK '1', canonical")
+    check(parse_hotkey("alt+ctrl+num5")[2] == "Ctrl+Alt+Num5" and parse_hotkey("ctrl+alt+num5")[1] == 0x65,
+          "modifier order normalized, numpad VK")
+    check(parse_hotkey("win-shift-f1") == (0x000C, 0x70, "Shift+Win+F1"), "dash separator, win+shift")
+    raises(lambda: parse_hotkey("1"), "a plain '1' would steal the key from every app")
+    raises(lambda: parse_hotkey("ctrl+alt+enter"), "unsupported key rejected")
+    raises(lambda: parse_hotkey("hyper+1"), "unknown modifier rejected")
+    check(preset("fkeys") == [f"F{n}" for n in range(13, 20)] and PRESETS["fkeys"][-1] == "F24"
+          and len(preset("ctrl-alt", 10)) == 10 and preset("ctrl-alt", 10)[-1] == "Ctrl+Alt+0",
+          "presets: first N combos, fkeys up to F24, ctrl-alt 1-9 then 0")
+    raises(lambda: preset("fkeys", 13), "a preset can't give more slots than it has")
+    FK = preset("fkeys")
+
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        pf = td / "p.json"
+
+        def write(d):
+            pf.write_text(json.dumps(d), encoding="utf-8")
+
+        base = {"monitor": "Monitor1", "hotkeys": FK, "packs": {
+            "a": {"key": "F13", "wallpaper": "D:/a/scene.pkg", "theme": theme},
+            "b": {"key": "F14", "image": "D:/i/b.png", "theme": theme}}}
+        write(base)
+        check(len(load_packs(pf)["packs"]) == 2, "packs load")
+        write({k: v for k, v in base.items() if k != "hotkeys"} | {"packs": {"c": {"key": "Ctrl+Alt+2", "image": "x", "theme": theme}}})
+        check(hotkeys(load_packs(pf))[:2] == ["Ctrl+Alt+1", "Ctrl+Alt+2"], "no hotkeys → Ctrl+Alt+1… (any keyboard)")
+        write({**base, "hotkeys": [f"Ctrl+Shift+F{n}" for n in range(1, 13)] + preset("fkeys", 12)})
+        check(len(hotkeys(load_packs(pf))) == 24, "24 slots are fine — no limit of 7")
+        write({**base, "packs": {**base["packs"], "b": {"key": "F13", "image": "D:/i/b.png", "theme": theme}}})
+        raises(lambda: load_packs(pf), "duplicate hotkey rejected")
+        write({**base, "packs": {"b": {"key": "F20", "image": "D:/i/b.png", "theme": theme}}})
+        raises(lambda: load_packs(pf), "F20 is not a slot")
+        write({**base, "packs": {"b": {"image": "D:/i/b.png", "theme": {**theme, "dim": "#12"}}}})
+        raises(lambda: load_packs(pf), "bad color rejected")
+        write({**base, "monitor": "1"})
+        raises(lambda: load_packs(pf), "monitor must be MonitorN")
+        write({**base, "hotkeys": ["F13"] * 7})
+        raises(lambda: load_packs(pf), "identical slots rejected")
+        write({**base, "packs": {"b": {"theme": theme}}})
+        raises(lambda: load_packs(pf), "pack with neither wallpaper nor image rejected")
+        write({**base, "packs": {"b": {"wallpaper": "x", "image": "y", "theme": theme}}})
+        raises(lambda: load_packs(pf), "pack with both wallpaper and image rejected")
+
+        d = {"monitor": "Monitor1", "hotkeys": FK, "packs": {"a": {"key": "F13", "image": "x", "theme": theme},
+                                              "b": {"key": None, "image": "y", "theme": theme}}}
+        check(assign_key(d, "b", "f13") == ["a"] and d["packs"]["a"]["key"] is None
+              and d["packs"]["b"]["key"] == "F13", "taking a key sends the old pack to the stash, not the bin")
+        assign_key(d, "b", "none")
+        check(d["packs"]["b"]["key"] is None and len(d["packs"]) == 2, "`livery key NAME none` = stash")
+        raises(lambda: assign_key(d, "b", "ctrl+alt+1"), "a combo that isn't a slot is rejected")
+        validate(d)
+        check(True, "the stash (packs without a key) passes validation")
+
+        d = {"monitor": "Monitor1", "hotkeys": FK, "packs": {"a": {"key": "F15", "image": "x", "theme": theme},
+                                                            "z": {"key": "F19", "image": "x", "theme": theme}}}
+        set_hotkeys(d, preset("ctrl-alt"))
+        check(d["packs"]["a"]["key"] == "Ctrl+Alt+3" and d["hotkeys"][0] == "Ctrl+Alt+1",
+              "switching preset keeps packs on the same slot number")
+        raises(lambda: set_hotkeys(d, ["F13"] * 7), "preset with duplicates rejected")
+        check(set_hotkeys(d, preset("ctrl-alt", 5)) == ["z"] and d["packs"]["z"]["key"] is None,
+              "fewer slots: the pack on a slot that's gone goes to the stash")
+        check(set_hotkeys(d, d["hotkeys"] + ["Ctrl+Shift+F12"]) == [] and len(d["hotkeys"]) == 6, "add a slot")
+        check(set_hotkeys(d, d["hotkeys"][:1] + d["hotkeys"][2:], drop=1) == []
+              and d["packs"]["a"]["key"] == "Ctrl+Alt+3" == d["hotkeys"][1],
+              "remove slot 2: later packs keep their combo and move up")
+        check(set_hotkeys(d, d["hotkeys"][:1] + d["hotkeys"][2:], drop=1) == ["a"], "remove a used slot → stash")
+
+        cfg = td / "config.json"
+        cfg.write_text(json.dumps({
+            "?installdirectory": "x",
+            "TempAdmin": {"general": {"wallpaperconfig": {"selectedwallpapers": {}}}},
+            "someuser": {"general": {"wallpaperconfig": {"selectedwallpapers": {
+                "Monitor0": {"file": "D:/t/index.html"},
+                "Monitor1": {"file": "D:/a/scene.pkg", "playlist": {}}}}}},
+        }), encoding="utf-8")
+        cur = we_current(cfg)
+        check(cur == {"Monitor0": "D:/t/index.html", "Monitor1": "D:/a/scene.pkg"}, "reads WE wallpapers")
+        check(we_command(Path("we.exe"), "Monitor1", "D:/a/scene.pkg")[-2:] == ["-monitor", "1"], "monitor index")
+        check(same_path("D:/a/scene.pkg", r"d:\A\scene.pkg"), "Windows-style path comparison")
+
+        # apply_wallpaper: same wallpaper → no WE call (that was the 5–10 s)
+        (td / "wallpaper64.exe").write_text("")
+        old = os.environ.get("LIVERY_WE_EXE")
+        os.environ["LIVERY_WE_EXE"] = str(td / "wallpaper64.exe")
+        try:
+            check(apply_wallpaper("Monitor1", {"wallpaper": "D:/a/scene.pkg"}) == "no WE reload",
+                  "same wallpaper doesn't call WE")
+            r = apply_wallpaper("Monitor1", {"wallpaper": "D:/b/other.pkg"}, dry_run=True)
+            check(r.startswith("WE:") and "other.pkg" in r, "another wallpaper → WE command")
+            check(apply_wallpaper("Monitor1", {}) == "no wallpaper in pack", "pack without a wallpaper")
+        finally:
+            if old is None:
+                os.environ.pop("LIVERY_WE_EXE")
+            else:
+                os.environ["LIVERY_WE_EXE"] = old
+
+        # posters: keyed by the wallpaper path (case/slash-insensitive), PNG writer, flat-frame guard
+        import winwall
+        check(poster_path("D:/a/scene.pkg") == poster_path(r"d:\A\scene.pkg")
+              and poster_path("D:/a/scene.pkg") != poster_path("D:/b/scene.pkg"), "poster key = wallpaper path")
+        px = bytes(range(256)) * (8 * 6 * 4 // 256 + 1)
+        png = winwall.write_png(td / "p.png", 8, 6, px[:8 * 6 * 4]).read_bytes()
+        import struct as _st, zlib as _z
+        check(png[:8] == bytes.fromhex("89504e470d0a1a0a") and _st.unpack(">II", png[16:24]) == (8, 6),
+              "poster PNG header")
+        idat = png[png.index(b"IDAT") + 4:png.index(b"IEND") - 8]
+        raw = _z.decompress(idat)
+        check(len(raw) == 6 * (1 + 8 * 3) and raw[1:4] == bytes((2, 1, 0)), "poster PNG rows, BGRA → RGB")
+        check(winwall.is_flat(bytes.fromhex("171717ff") * 50000) and not winwall.is_flat(bytes(range(256)) * 40000),
+              "a flat frame (cover / WE loading) is never saved as a poster")
+
+        # apply_theme writes exactly 6 keys to termwall/theme.json
+        oldtw = os.environ.get("LIVERY_TERMWALL")
+        os.environ["LIVERY_TERMWALL"] = str(td)
+        try:
+            out = apply_theme({"theme": {**theme, "extra": "#000000"}})
+            check(json.loads(out.read_text(encoding="utf-8")) == theme, "theme.json = 6 colors")
+        finally:
+            if oldtw is None:
+                os.environ.pop("LIVERY_TERMWALL")
+            else:
+                os.environ["LIVERY_TERMWALL"] = oldtw
+
+    # the shared livery project (images + videos) + media server
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        legacy = td / "myprojects" / "rice"
+        (legacy / "images").mkdir(parents=True)
+        (legacy / "images" / "a.png").write_bytes(b"x")
+        (legacy / "project.json").write_text(json.dumps({"file": "index.html", "title": "rice",
+                                                          "type": "web"}), encoding="utf-8")
+        page = ensure_project(td / "myprojects")
+        proj = json.loads((page.parent / "project.json").read_text(encoding="utf-8"))
+        check(page.parent.name == PROJECT and (page.parent / "images" / "a.png").exists() and not legacy.exists(),
+              "the old rice project moved to livery, images kept")
+        check((page.parent / "videos").is_dir(), "videos/ next to images/")
+        check(proj == {"file": "index.html", "title": "livery", "type": "web"}, "project title is plain 'livery'")
+        html = page.read_text(encoding="utf-8")
+        check(f"127.0.0.1:{LIVERY_PORT}" in html and "%PORT%" not in html, "page knows the listener port")
+        check('src="token.js"' in html and "LIVERY_TOKEN" in html, "page loads the token")
+        tok = write_token(td / "tk")
+        check(f'"{tok}"' in (td / "tk" / "token.js").read_text(encoding="utf-8") and len(tok) >= 30, "token.js with a random token")
+        check(ensure_project(td / "myprojects") == page, "second call breaks nothing")
+
+        import threading
+        import urllib.request
+        saved = config.CURRENT
+        config.CURRENT = td / "current.json"
+        img = td / "x.png"
+        img.write_bytes(b"\x89PNG fake")
+        try:
+            httpd = serve_media(port=0, token="tok")  # any free port
+            port = httpd.server_address[1]
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base_url = f"http://127.0.0.1:{port}"
+            config.CURRENT.write_text(json.dumps({"pack": "x", "image": str(img), "version": "x:1"}), encoding="utf-8")
+            try:
+                urllib.request.urlopen(base_url + "/state")
+                check(False, "no token must be 403")
+            except urllib.error.HTTPError as e:
+                check(e.code == 403, "no token → 403")
+            check(not request_ok("/state?t=tok", "evil.example", "tok"), "foreign Host rejected (DNS rebinding)")
+            st = json.loads(urllib.request.urlopen(base_url + "/state?t=tok").read())
+            check(st["version"] == "x:1", "server returns state")
+            r = urllib.request.urlopen(base_url + "/image?v=x:1&t=tok")
+            check(r.read() == b"\x89PNG fake" and r.headers["Content-Type"] == "image/png", "server returns the image with its type")
+            check(r.headers["Access-Control-Allow-Origin"] == "*", "CORS for the file:// page")
+            vid = td / "v.mp4"
+            vid.write_bytes(bytes(range(256)) * 4)
+            write_current("v", {"video": str(vid)})
+            st = json.loads(urllib.request.urlopen(base_url + "/state?t=tok").read())
+            check(st["kind"] == "video" and st["media"] == str(vid), "state says video")
+            r = urllib.request.urlopen(urllib.request.Request(base_url + "/media?t=tok", headers={"Range": "bytes=10-19"}))
+            check(r.status == 206 and r.read() == bytes(range(10, 20))
+                  and r.headers["Content-Range"] == "bytes 10-19/1024", "video Range request → 206 slice")
+            r = urllib.request.urlopen(base_url + "/media?t=tok")
+            check(r.status == 200 and len(r.read()) == 1024 and r.headers["Accept-Ranges"] == "bytes",
+                  "whole video, ranges advertised")
+            try:
+                urllib.request.urlopen(base_url + "/image/../../packs.json?t=tok")
+                check(False, "path from the URL must be 404")
+            except urllib.error.HTTPError as e:
+                check(e.code == 404, "path from the URL → 404")
+            httpd.shutdown()
+        finally:
+            config.CURRENT = saved
+
+    check(byte_range("bytes=0-", 100) == (0, 99) and byte_range("bytes=-10", 100) == (90, 99)
+          and byte_range("bytes=5-500", 100) == (5, 99), "Range forms")
+    check(byte_range("bytes=200-", 100) is None and byte_range("bytes=1-2,4-5", 100) is None
+          and byte_range("items=0-1", 100) is None, "unsatisfiable / multi / foreign ranges → whole file")
+    lf = loop_filter(25, 154, 6)
+    from liverylib.bake import FPS as BFPS
+    check(lf.startswith(f"[0:v]fps={BFPS},trim=start_frame=25:end_frame=160,") and "trim=start_frame=6," in lf
+          and "trim=end_frame=6," in lf and f"duration={6 / BFPS:.4f}:offset={(154 - 25 - 6) / BFPS:.4f}" in lf,
+          "loop [i, j): plays from i+fade, its tail crossfades into [i, i+fade) — j-i frames long")
+    import math
+    import random
+    rnd = random.Random(7)
+    frames = [bytes(min(255, max(0, int(128 + 60 * math.sin(2 * math.pi * k / 129 + px / 40)
+                                        + rnd.randint(-2, 2)))) for px in range(64)) for k in range(400)]
+    i, j, score = find_loop(frames, 120, 60)
+    check((j - i) % 129 == 0 and score < 3, f"loop point = the animation's period (got {j - i} frames, {score:.1f})")
+    still = [bytes(64)] * 5
+    try:
+        find_loop(still, 10, 2)
+        check(False, "too short a recording must fail")
+    except BakeError:
+        check(True, "too short a recording fails")
+    check(pack_kind({"image": "a"}) == "image" and pack_kind({"video": "v"}) == "video"
+          and pack_kind({"video": "v", "wallpaper": "w"}) == "baked" and pack_kind({"wallpaper": "w"}) == "scene",
+          "pack kinds")
+    check(page_media({"video": "v", "wallpaper": "w"}) == "v" and page_media({"wallpaper": "w"}) is None,
+          "a baked scene is played by the page, a plain scene by WE")
+
+    vdf = '"libraryfolders"\n{\n "0" { "path" "C:\\\\Program Files (x86)\\\\Steam" }\n "1" { "path"\t\t"D:\\\\Games\\\\Lib" } }'
+    check(steam_libraries(vdf) == [Path(r"C:\Program Files (x86)\Steam"), Path(r"D:\Games\Lib")],
+          "Steam libraries from libraryfolders.vdf (escaped backslashes)")
+
+    import datetime as _dt
+    D = _dt.datetime
+    sched = [{"at": "07:30", "pack": "a"}, {"at": "21:00", "pack": "b"}]
+    check(due_entry(sched, D(2026, 9, 28, 7, 29, 50), D(2026, 9, 28, 7, 30, 5)) == "a", "schedule fires when crossed")
+    check(due_entry(sched, D(2026, 9, 28, 7, 30, 5), D(2026, 9, 28, 7, 30, 20)) is None, "…and only once")
+    check(due_entry(sched, D(2026, 9, 28, 23, 59, 50), D(2026, 9, 29, 7, 31)) == "a", "across midnight / after sleep")
+    check(due_entry(sched, D(2026, 9, 28, 7, 0), D(2026, 9, 28, 22, 0)) == "b", "several crossed → the latest")
+    pdata = {"packs": {"a": {"key": "F13"}, "b": {}, "c": {"key": "F14"}}}
+    check(shuffle_pool(pdata, "keys") == ["a", "c"] and shuffle_pool(pdata, "stash") == ["b"]
+          and shuffle_pool(pdata, ["c", "zz"]) == ["c"], "shuffle pools")
+    check(shuffle_pick(["a", "c"], "a") == "c" and shuffle_pick(["a"], "a") is None, "shuffle never repeats the current")
+    check(boot_pick(pdata, "a") is None and boot_pick({**pdata, "boot": "random"}, "a") == "c"
+          and boot_pick({**pdata, "boot": "random:stash"}, "a") == "b" and boot_pick({**pdata, "boot": "b"}, "a") == "b"
+          and boot_pick({**pdata, "boot": "zz"}, "a") is None, "boot: last / random / random:POOL / a pack")
+    check(transition_of({}, {}) == {"style": "fade", "ms": 350}
+          and transition_of({"transition": {"style": "blur"}}, {"transition": {"ms": 800}}) == {"style": "blur", "ms": 800},
+          "transition: pack over packs.json over fade 350")
+    check(lively_command(Path("L.exe"), "D:/p/index.html", 1) == ["L.exe", "setwp", "--file", "D:/p/index.html",
+                                                                  "--monitor", "1"], "Lively setwp command")
+
+    # apps: color math matches chroma.js, the Discord block merges without touching user CSS
+    check(abs(to_lab("#ffffff")[0] - 100) < 0.01 and to_lab("#000000")[0] < 0.01
+          and from_lab(*to_lab("#b5f4e7")) == "#b5f4e7", "Lab round trip")
+    check(darken("#808080", 1) == from_lab(to_lab("#808080")[0] - 18, *to_lab("#808080")[1:]),
+          "darken(k) = Lab L − 18·k (chroma.js)")
+    discord_css = load_plugin("discord").discord_css
+    spotify_colors = load_plugin("spotify").spotify_colors
+    block = discord_css(theme)
+    user_css = "/* mine */\n.x{color:red}\n"
+    merged = merge_block(user_css, block)
+    check(merged.startswith("/* livery:start") and merged.endswith(user_css) and merged.count("livery:start") == 1
+          and merge_block(merged, block) == merged, "Discord block: added on top, replaced in place, user CSS kept")
+    check(merge_block(merged, None) == user_css, "Discord block removed → the user's CSS exactly as before")
+    check(f"--custom-theme-base-color: {theme['bg']} !important" in discord_css(theme, 0) and "--brand-500-hsl:" in block,
+          "Discord: native theme-mix variables + brand scale")
+    sc = spotify_colors(theme)
+    check(sc["main"] == theme["bg"] and sc["button"] == theme["accent"] and len(sc) == 15, "Spotify: 15 spice colors")
+    check({"discord", "spotify"} <= set(app_names()), "shipped integrations found as app plugins")
+    for n in ("discord", "spotify"):
+        m = load_plugin(n)
+        check(callable(getattr(m, "apply", None)) and callable(getattr(m, "off", None)), f"{n}: apply + off")
+    with tempfile.TemporaryDirectory() as td:  # a user plugin in LIVERY_HOME/plugins
+        plug = config.HOME / "plugins"
+        plug.mkdir(parents=True, exist_ok=True)
+        (plug / "zz_test_app.py").write_text("def apply(theme, data):\n    return 'ok ' + theme['bg']\n",
+                                             encoding="utf-8")
+        check("zz_test_app" in app_names() and load_plugin("zz_test_app").apply(theme, {}) == f"ok {theme['bg']}",
+              "a plugin in LIVERY_HOME/plugins/ is found and called")
+        (plug / "zz_test_app.py").unlink()
+
+    pk = {"theme": theme, "led": "#123456"}
+    check(role_color(pk, "accent") == "#123456" and role_color(pk, "secondary") == theme["secondary"],
+          "LED roles: accent honours the led override, secondary comes from the palette")
+    raises(lambda: role_color(pk, "primary"), "unknown LED role rejected")
+    check(len(load_packs(config.HERE / "packs.example.json")["packs"]) >= 1, "packs.example.json is valid")
+
+
+    # screens and engines
+    from liverylib.screens import screen_map, pack_screens, shown, validate_screens
+    base = {"monitor": "Monitor1", "packs": {}}
+    sm = screen_map(base, [{"n": 1}, {"n": 2}, {"n": 3}])
+    check(sm["main"] == {"n": 2, "we": "Monitor1", "lively": 2} and sm["display1"]["we"] == "Monitor0"
+          and sm["display3"]["lively"] == 3, "screens: main from \"monitor\", WE = n-1, Lively = n, others displayN")
+    sm = screen_map({**base, "screens": {"side": {"display": 1, "we": "Monitor5"}}}, [{"n": 1}, {"n": 2}])
+    check(sm["side"]["we"] == "Monitor5" and sm["side"]["lively"] == 1 and "display1" not in sm,
+          "a named screen with an engine override")
+    pk = {"image": "C:/a.png", "screens": {"side": {"page": "C:/t/index.html"}, "third": "C:/b.png"}, "theme": theme}
+    ps = pack_screens(pk, base)
+    check(ps == {"main": {"image": "C:/a.png"}, "side": {"page": "C:/t/index.html"}, "third": {"image": "C:/b.png"}},
+          "pack: top level = main, \"screens\" = the others, a bare path = an image")
+    check(shown({"video": "v.webm", "wallpaper": "s.pkg"}) == ("video", "v.webm"), "a baked scene shows its loop")
+    raises(lambda: validate_screens("x", {"screens": {"nowhere": {"image": "a"}}}, base), "unknown screen rejected")
+    raises(lambda: validate_screens("x", {"screens": {"display2": {"font": "a"}}}, base), "screen without content rejected")
+    raises(lambda: validate({**base, "hotkeys": preset("fkeys"), "packs": {"x": {**pk, "engine": "vlc"}}}),
+           "unknown pack engine rejected")
+    check(validate({**base, "hotkeys": preset("fkeys"), "engine": "windows",
+                    "packs": {"x": {"screens": {"display1": "C:/b.png"}, "theme": theme}}}) is not None,
+          "a pack with only another screen, engine windows")
+    check("images only" in show_windows({"n": 1}, "video", "v.webm", True)
+          and "display 1" in show_windows({"n": 1}, "image", "a.png", True), "windows engine: images only")
+    with tempfile.TemporaryDirectory() as td:
+        lib = Path(td)
+        n1 = lively_folder("side", "page", r"E:\x\termwall\index.html", lib)
+        info = json.loads((lib / n1 / "LivelyInfo.json").read_text(encoding="utf-8"))
+        check(n1.startswith("livery-page-") and info["IsAbsolutePath"] is True and info["Type"] == 1
+              and info["FileName"].endswith("index.html"), "Lively: a page becomes a library folder pointing at it")
+        check(lively_folder("side", "page", r"E:\x\termwall\index.html", lib) == n1, "same page, same folder")
+        n2 = lively_folder("main", "image", "C:/a.png", lib)
+        page_text = (lib / n2 / "index.html").read_text(encoding="utf-8")
+        check(n2 == "livery-main" and 'const SCREEN = "main"' in page_text and "%SCREEN%" not in page_text,
+              "Lively: livery's own page for a screen knows its screen")
+
+    # palette from several screens, clash warning
+    from liverylib.manage import weighted_pixels, clash
+    wp = weighted_pixels([([(255, 0, 0)] * 10, 3.0), ([(0, 0, 255)] * 50, 1.0)])
+    check(abs(wp.count((255, 0, 0)) / len(wp) - 0.75) < 0.02, "pixels weighted by screen area, not sample size")
+    mint = {"accent": "#b5f4e7"}
+    check(clash(mint, [(230, 30, 60)] * 50) is not None and clash(mint, [(120, 240, 210)] * 50) is None,
+          "clash: a red picture vs a mint palette warns, a mint one doesn't")
+
+    # a web wallpaper inside the page: /web/SCREEN/VERSION/file, only from its own folder
+    import threading
+    import urllib.error
+    import urllib.request
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        wall = td / "wall"
+        (wall / "js").mkdir(parents=True)
+        (wall / "index.html").write_text("<p>web</p>", encoding="utf-8")
+        (wall / "js" / "a.js").write_text("1", encoding="utf-8")
+        (td / "secret.txt").write_text("no", encoding="utf-8")
+        saved = config.CURRENT
+        config.CURRENT = td / "current.json"
+        config.CURRENT.write_text(json.dumps({"pack": "w", "screens": {"main": {
+            "media": str(wall / "index.html"), "kind": "web", "version": "w:1"}}}), encoding="utf-8")
+        httpd = serve_media(port=0, token="tok")
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+        def code(path):
+            try:
+                return urllib.request.urlopen(base + path).status
+            except urllib.error.HTTPError as e:
+                return e.code
+        try:
+            st = json.loads(urllib.request.urlopen(base + "/state?screen=main&t=tok").read())
+            check(st["kind"] == "web" and st["entry"] == "index.html", "state: a web wallpaper and its entry file")
+            r = urllib.request.urlopen(base + "/web/main/w%3A1/js/a.js")
+            check(r.status == 200 and r.headers["Content-Type"].startswith("text/javascript"),
+                  "web: its files, scripts typed as JavaScript")
+            check(code("/web/main/w%3A1/..%2Fsecret.txt") == 404 and code("/web/main/w%3A1/../secret.txt") == 404,
+                  "web: nothing outside the wallpaper's folder")
+            check(code("/web/main/old%3A0/index.html") == 404 and code("/web/side/w%3A1/index.html") == 404,
+                  "web: only the version and screen shown now")
+        finally:
+            httpd.shutdown()
+            config.CURRENT = saved
+    print(f"selftest: {ok}/{ok + fail} OK")
+    return 0 if fail == 0 else 1
+
+def main(argv: list[str]) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    if not argv and not PACKS.exists():
+        print(f"livery isn't set up yet (no {PACKS}) — run: livery setup")
+        return 1
+    if not argv:
+        try:
+            import livery_tui  # the pack board (Textual)
+        except ImportError:
+            print(__doc__)
+            print("(the board needs: pip install textual)")
+            return 0
+        livery_tui.main()
+        return 0
+    if argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "setup":
+        from liverylib.setup import setup
+        setup(rest)
+        return 0
+    if cmd != "selftest" and not PACKS.exists():
+        print(f"livery isn't set up yet (no {PACKS}) — run: livery setup")
+        return 1
+    if cmd == "list":
+        cmd_list()
+    elif cmd == "apply" and rest:
+        apply(rest[0], dry_run="--dry-run" in rest)
+    elif cmd == "add" and rest:
+        add(rest[0], rest[1] if len(rest) > 1 else None, rest[2] if len(rest) > 2 else None)
+    elif cmd in ("image", "media") and len(rest) >= 2:
+        add_media(rest[0], Path(rest[1]), rest[2] if len(rest) > 2 else None)
+    elif cmd == "bake" and rest:
+        cmd_bake(rest[0], float(rest[1]) if len(rest) > 1 else 40.0)
+    elif cmd == "unbake" and rest:
+        unbake(rest[0])
+    elif cmd == "color" and len(rest) >= 2 and "=" in rest[1]:
+        k, v = rest[1].split("=", 1)
+        set_color(rest[0], k.strip(), v.strip())
+    elif cmd == "key" and len(rest) >= 2:
+        set_key(rest[0], rest[1])
+    elif cmd == "hotkeys":
+        cmd_hotkeys(rest)
+    elif cmd == "transition" and len(rest) >= 2:
+        set_transition(rest[0], rest[1], int(rest[2]) if len(rest) > 2 else None)
+    elif cmd == "at":
+        cmd_at(rest)
+    elif cmd == "apps":
+        cmd_apps(rest)
+    elif cmd == "boot":
+        cmd_boot(rest)
+    elif cmd == "shuffle":
+        cmd_shuffle(rest)
+    elif cmd in ("engine", "host"):  # "host" = the older name
+        cmd_engine(rest)
+    elif cmd == "screens":
+        cmd_screens(rest)
+    elif cmd == "palette" and rest:
+        cmd_palette(rest[0], rest[1] if len(rest) > 1 else "all")
+    elif cmd == "place" and len(rest) == 3:
+        place(rest[0], rest[1], None if rest[2] == "none" else rest[2])
+    elif cmd == "remove" and rest:
+        remove(rest[0])
+    elif cmd == "poster" and rest:
+        cmd_poster(rest[0])
+    elif cmd == "listen":
+        listen()
+    elif cmd == "selftest":
+        return selftest()
+    else:
+        print(__doc__)
+        return 2
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

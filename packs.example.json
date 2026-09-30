@@ -1,0 +1,28 @@
+{
+  "monitor": "Monitor1",
+  "hotkeys": [
+    "Ctrl+Alt+1",
+    "Ctrl+Alt+2",
+    "Ctrl+Alt+3",
+    "Ctrl+Alt+4",
+    "Ctrl+Alt+5",
+    "Ctrl+Alt+6",
+    "Ctrl+Alt+7"
+  ],
+  "packs": {
+    "example": {
+      "key": "Ctrl+Alt+1",
+      "note": "made by `livery image example C:/path/to/picture.png Ctrl+Alt+1`, palette computed from the picture",
+      "image": "C:/path/to/picture.png",
+      "theme": {
+        "bg": "#171717",
+        "accent": "#b5f4e7",
+        "secondary": "#7faca3",
+        "text": "#939fa1",
+        "dim": "#4b5252",
+        "faint": "#242626"
+      }
+    }
+  },
+  "leds": []
+}

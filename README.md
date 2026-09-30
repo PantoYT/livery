@@ -1,0 +1,242 @@
+# livery
+
+One keypress re-themes the whole desk. A **pack** is a wallpaper plus a 6-color palette
+computed from it, and everything that can follow the palette switches with it:
+
+| what | how |
+|---|---|
+| every monitor | an image, a video, a web page or a Wallpaper Engine project — per screen |
+| apps | Discord (Vencord), Spotify (Spicetify): default look, only the colors move |
+| RGB in the case | [OpenRGB](https://openrgb.org/) SDK: RAM, motherboard, fans, cooler |
+| LED strip | [WLED](https://kno.wled.ge/) over its JSON API |
+| anything else | a plugin: one `.py` file that gets the palette (see [Plugins](#plugins)) |
+
+Every part is optional. The palette is also written for
+[termwall](https://github.com/PantoYT/termwall), a live system-stats wallpaper, if you run it.
+
+> **Early and private (v0.1).** Built and used daily on one Windows 11 PC; see
+> [Roadmap](#roadmap) for what's still missing.
+
+## Install
+
+Windows 10/11. No admin rights, no git, nothing to set up by hand:
+
+1. **Download**: the green **Code** button on GitHub → **Download ZIP**, then unpack it
+   (right-click → Extract All).
+2. **Run the installer**: open the unpacked folder, click the address bar, type `powershell`
+   and press Enter; in that window paste:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File install.ps1
+   ```
+
+   It gets Python if you don't have it (winget, or python.org when winget is missing),
+   puts `livery` on your PATH, starts the hotkey listener at every logon, and asks a few
+   questions (`livery setup`): which monitor, which wallpaper app, which hotkeys, and a
+   picture for your first pack. Add `-Ffmpeg` to also get ffmpeg (videos, baking scenes).
+3. **Use it**: open a new terminal and type `livery` (the board) or press your first hotkey.
+
+**Uninstall**: in the livery folder, `powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall`
+gives every app its own colors back, removes the autostart and the PATH entry, and keeps your
+packs (`-RemoveSettings` deletes them too).
+
+**Which wallpaper app** (`livery setup` finds what you have — see [Engines](#engines)):
+nothing at all for plain pictures, [Lively](https://github.com/rocksdanister/lively)
+(free) for videos and web pages, or [Wallpaper Engine](https://store.steampowered.com/app/431960/).
+If setup can't find Lively or Wallpaper Engine it asks for the path to `Lively.exe` /
+`wallpaper64.exe` and remembers it. `livery setup` can be run again any time.
+
+**Where your setup lives.** `packs.json`, `state/` and `plugins/` go to `LIVERY_HOME` if
+that's set, else next to the code if a `packs.json` is there (portable), else
+`%APPDATA%\livery`. Keep your setup in its own folder (or a private dotfiles repo) and point
+`LIVERY_HOME` at it; the code folder stays a clean checkout.
+
+## Packs
+
+```
+livery                                  the board (TUI) — m opens a menu with everything below
+livery setup                            first run again: monitors, engine, hotkeys
+livery list                             packs, hotkeys, stash
+livery apply NAME [--dry-run]           switch
+livery add NAME [KEY] [WORKSHOP_ID]     pack from a WE wallpaper (Workshop id, or what's on screen)
+livery image NAME FILE [KEY]            pack from an image (fitted to the monitor) or a video
+livery bake NAME [SECONDS]              record a WE scene into a seamless loop (no WE reloads)
+livery unbake NAME                      let WE play the scene again
+livery poster NAME                      re-grab a scene's poster (shown while WE loads)
+livery transition NAME|all STYLE [MS]   fade, blur, zoom, slide or none
+livery at [HH:MM PACK|off|clear]        daily schedule, e.g. livery at 07:30 sunset
+livery shuffle [MIN [POOL]|off]         random pack now / every MIN minutes (keys, all, stash, a,b)
+livery boot [last|random|PACK]          the pack at logon
+livery engine [we|lively|windows]       who shows wallpapers (see Engines)
+livery engine PACK we|lively|default    one pack's own engine
+livery screens [name NAME N]            monitors, their names, every engine's number
+livery place PACK SCREEN FILE|none      what a pack shows on another screen
+livery key NAME KEY|none                move to a hotkey slot, or to the stash
+livery color NAME accent=#rrggbb        fix one color (bg/faint/dim/text/secondary/accent, led)
+livery remove NAME                      delete for good
+livery apps [on|off NAME]               app plugins that follow the palette
+livery apps intensity 0-100 [NAME]      how much accent goes into an app's tint
+livery hotkeys [PRESET [N]]             list slots / N slots from ctrl-alt, ctrl-alt-numpad, fkeys
+livery hotkeys add COMBO | remove N     as many slots as you like
+livery hotkeys set N COMBO              any combo for slot N, e.g. ctrl+shift+f1
+livery listen                           hotkey listener
+livery selftest
+```
+
+**Hotkeys.** A list of slots, as long as you like (up to 36). Presets fill it:
+`ctrl-alt` (Ctrl+Alt+1…9, 0 — any keyboard, the default), `ctrl-alt-numpad`, `fkeys`
+(F13–F24 for keyboards with macro keys); any combo of Ctrl/Alt/Shift/Win + a key works per
+slot. The listener picks up changes by itself. **The stash:** a pack without a slot isn't
+deleted — taking its key, or removing its slot, just parks it; `livery key NAME KEY` brings
+it back.
+
+**Without a key.** `livery at 07:30 sunset` switches every day at that time; `livery shuffle
+45` picks a random pack every 45 minutes; `livery boot random` shows a random pack at logon.
+
+**Switching is fast** because nothing reloads that doesn't have to:
+- images and videos share **one** WE project (`livery`) whose page crossfades to the new
+  one, so switching between them never reloads Wallpaper Engine. A Workshop video becomes a
+  video pack (converted to VP9; WE's page engine can't play H.264). A scene (`scene.pkg`)
+  gets **baked**: 24 s of the main monitor are recorded with ffmpeg's `gfxcapture`, and the
+  loop is cut where the animation really comes back to its start (picture and motion both
+  match), with a 0.2 s seam. The listener bakes a new scene by itself the first time it
+  sits uncovered on screen (`"autobake": false` turns that off). A baked scene loses mouse
+  parallax, audio reaction and clocks;
+- WE is called only when the wallpaper project changes, and a burst of key presses
+  collapses into one call;
+- before a WE reload the Windows wallpaper underneath is set to the pack's image, its
+  poster (a frame of the scene) or its background color, so there is no flash of the old one;
+- nothing is broadcast to Explorer (a Windows accent-color broadcast clogs it).
+
+## Engines and screens
+
+`"engine"` in packs.json (`livery engine …`) picks who shows the wallpapers:
+
+| engine | shows | notes |
+|---|---|---|
+| `windows` | images | Windows' own wallpaper, per monitor; nothing to install |
+| `lively` | images, videos, web pages | [Lively](https://github.com/rocksdanister/lively), free. Its CLI refuses to import an HTML file, so livery writes its page into Lively's library as a folder and sets that folder. Lively's WebView2 also plays H.264 |
+| `we` | all of that + WE's own projects | Wallpaper Engine, found through Steam (`LIVERY_WE_EXE` / `"we_exe"` override) |
+
+A pack can pick its own engine: `livery engine frieren we` plays a WE **scene** live in
+Wallpaper Engine while the rest runs on Lively. A scene is WE's own renderer (layers and
+effects that each run at their own pace), so nothing else can play it and it rarely repeats
+exactly; switching to or from a live scene costs one WE reload (hidden under a frame of the
+scene). `livery bake` records a scene into a loop instead (60 fps, VP9 CRF 18, the loop cut
+where picture and motion match) — instant switching, but a scene that never repeats shows a
+seam; baking is automatic only when the engine can't play scenes (Lively) or `"autobake":
+true`.
+
+**Screens.** livery calls a monitor by its Windows display number (`livery screens` lists
+them with the numbers each engine uses: WE counts from 0, Lively like Windows). Name them
+(`"screens": {"main": 2, "side": 1}`) and put things on them per pack:
+
+```json
+"sunset": {"image": "C:/w/sunset.png",
+           "screens": {"side": {"page": "C:/termwall/index.html"}, "display3": {"image": "C:/w/b.png"}}}
+```
+
+The top-level `image`/`video`/`wallpaper`/`page` is the main screen; a screen a pack doesn't
+mention is left alone. Every screen with images or videos gets its own copy of livery's page,
+so they all crossfade independently.
+
+### Palette from the wallpaper (`palette.py`)
+
+Pixels → OKLab → deterministic k-means; colorful pixels are clustered **separately**, so a
+small vivid spot (eyes on a black-and-white drawing) isn't swallowed by grey. Accent =
+chroma² × √share; background = the darkest large group pushed to terminal darkness;
+contrast is enforced (accent ≥ 6:1, text ≥ 4.5:1). It's a proposal: `livery color` fixes any
+single color.
+
+```
+python palette.py IMAGE --compare bg=#171717 accent=#b5f4e7   # proposal + diff vs reference
+```
+
+## Apps
+
+`livery apps on discord|spotify|vivaldi|firefox|chrome`; `off` puts the original back. Each app
+keeps its default look; only colors move.
+- **Discord** (needs [Vencord](https://vencord.dev/)): a marked block in `quickCss.css` sets
+  Discord's own theme-mix variables, the mechanism behind its color themes. Live.
+- **Spotify** (needs [Spicetify](https://spicetify.app/)): a small theme whose `theme.js`
+  polls the palette and sets `--spice-*`. Live after one `spicetify apply`.
+- **Vivaldi**: a CSS mod with Vivaldi's theme variables (derived the way Vivaldi derives
+  them) plus a JS mod in `window.html` that swaps them live. Restart Vivaldi once; after a
+  Vivaldi update the listener re-adds the JS mod.
+- **Firefox**: a small extension (`integrations/firefox/`) polls the palette and calls
+  `browser.theme.update()` — live, no restart. Release Firefox only installs extensions signed
+  by Mozilla; until a signed `.xpi` ships, load `integrations/firefox/manifest.json` in
+  `about:debugging` → This Firefox → Load Temporary Add-on (or use Developer Edition /
+  Nightly / ESR with `xpinstall.signatures.required = false`).
+- **Chrome**: not live — Chrome has no theme API for extensions and ignores registry policies
+  on home PCs. livery sets Chrome's own "Customize Chrome" color (`browser.theme.user_color2`
+  in every profile's Preferences) to the accent while Chrome is closed; a switch while it runs
+  is written the moment it closes. Shown at Chrome's next start. `off` restores your theme.
+
+## LEDs
+
+`"leds": ["openrgb", "wled"]` in `packs.json`, any subset, plus LED plugins by name. They
+run side by side and can never block a switch. Pastel screen accents look white on LEDs, so
+the LED color is the same hue at full saturation (or a pack's own `"led"`). Per device the
+color can come from another palette role: `"led_roles": {"wled": "secondary"}`.
+
+**OpenRGB** (`orgb.py`, SDK protocol v3): **Static** mode on every device, which the hardware
+keeps on its own (in Direct mode RAM goes dark without constant refreshes). Empty addressable
+headers get a length. Single zones can get their own role and a channel-order fix for oddly
+wired LEDs: `"openrgb_zones": {"DEVICE": {"ZONE": {"role": "secondary", "order": "brg"}}}`.
+Enable the SDK server and run **one** OpenRGB: OpenRGB 1.0 can run as a Windows service, and
+an extra GUI copy started at login fights it over the RAM. Turn off RGB control in vendor
+apps too: whoever writes last wins.
+
+**WLED** (`wled.py`): `"wled": {"host": "192.168.x.y", "bri": 50}`. Solid effect, the LED
+color on every segment, an instant change (a fade between far-apart hues passes through a
+third color). The listener keeps the WiFi link warm and turns the strip **off** on shutdown,
+logoff and sleep (it has its own power supply), and back on at resume. Give the ESP a fixed
+address outside your router's DHCP pool.
+
+## Plugins
+
+Anything livery doesn't ship is a plugin: one `.py` file in `LIVERY_HOME/plugins/` (yours,
+never shipped) or in `integrations/` (shipped). The file name is the plugin's name.
+
+```python
+# an app: listed by `livery apps`, turned on with `livery apps on NAME`
+def apply(theme, data): ...      # required: recolor now; theme = {"bg", "accent", ...}
+def on(theme, data): ...         # optional: one-time install
+def off(data): ...               # optional: put the app's own colors back
+def tick(data): ...              # optional: every 10 minutes (re-add a mod after an update)
+def payload(theme, data): ...    # optional: extra colors at /palette under the plugin's name
+
+# an LED device: put its name into "leds"
+def led(color, data): ...        # color = "#rrggbb", already pushed to LED saturation
+```
+
+Plugins can import livery's helpers (`from liverylib.apps import mix, darken, write_in_place,
+merge_block, intensity`). A plugin that fails never blocks a switch.
+
+## Local servers
+
+The media server (`127.0.0.1:9003`) only answers requests that carry a random per-start token
+(written next to the wallpaper page as `token.js`) and a loopback `Host` header; `/palette`
+(colors only) is open to local app themes. A web page in a browser can't read your disk, so
+it can't learn the token; the wallpaper reloads itself when the token changes.
+
+## Pitfalls
+
+- Wallpaper Engine keeps its own **copy** of a project added with "Open from file"; livery
+  writes its project straight into WE's `projects/myprojects`.
+- WE's `-control getWallpaper` prints nothing (GUI app), so livery reads WE's `config.json`.
+- Some Windows Home installs carry a broken EFS flag on `AppData`: creating or renaming files
+  there fails. livery falls back to writing in place; if saving still fails, set `LIVERY_HOME`
+  to a folder outside `AppData`.
+
+## Roadmap
+
+- **browsers**: Chrome, Firefox and Vivaldi integrations;
+- **Workshop web wallpapers inside livery's page** (an iframe): instant switching for them too;
+- the board (TUI) and `livery image` still think in one main screen;
+- **Linux**: integrate with pywal/wallust rather than compete; termwall needs distro logos.
+
+## License
+
+GPL-3.0-or-later.

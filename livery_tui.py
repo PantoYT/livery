@@ -1,11 +1,13 @@
 """livery board — the packs in the terminal (Textual). `livery` with no arguments opens it.
 
-m opens the menu with everything the board can do (all of the CLI); the everyday keys:
-enter apply · i new pack from a picture · k hotkey · p put on a screen · q quit.
+The board wears the current pack's palette, shows the wallpaper itself (half-block pixels),
+and every action is one search away: m (or ctrl+p) opens the command palette — type a few
+letters ("pal", "screen", "apps") and Enter. Everyday keys: enter apply · i new pack from a
+picture · k hotkey · p put on a screen · q quit.
 
 Everything goes through the same functions as the CLI (livery.py), so the board and the
-hotkeys can never disagree. Slow things (Wallpaper Engine, palette from an image) run in a
-worker thread; their output lands in the log at the bottom.
+hotkeys can never disagree. Slow things (Wallpaper Engine, palettes, previews) run in worker
+threads; their output lands in the log at the bottom.
 """
 
 from __future__ import annotations
@@ -20,14 +22,17 @@ from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
+from textual.command import Hit, Hits, Provider
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
-from textual.widgets import DataTable, Footer, Header, Input, Label, RichLog, Static
+from textual.theme import Theme
+from textual.widgets import DataTable, Footer, Input, Label, RichLog, Static
 
 import livery
 
 SWATCH_KEYS = ("bg", "faint", "dim", "text", "secondary", "accent")
 FREE = "__free__"
+THUMB_W, THUMB_H = 56, 32  # pixels before the layout is known; then the card width decides
 # every pack kind (config.pack_kind); anything new still shows, just by its raw name
 KIND_LABELS = {"image": "img", "video": "vid", "baked": "bak", "scene": "we", "web": "web", "screens": "scr"}
 KIND_NAMES = {"image": "image", "video": "video", "baked": "baked WE scene (loop)", "scene": "Wallpaper Engine scene",
@@ -38,26 +43,28 @@ def swatch(hex_color: str, width: int = 3) -> Text:
     return Text(" " * width, style=f"on {hex_color}")
 
 
-def palette_strip(theme: dict) -> Text:
+def palette_strip(theme: dict, width: int = 2) -> Text:
     t = Text()
     for k in SWATCH_KEYS:
-        t.append_text(swatch(theme[k], 2))
+        t.append_text(swatch(theme[k], width))
     return t
 
 
-def port_open(port: int) -> bool:
+def port_open(port: int, host: str = "127.0.0.1") -> bool:
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+        with socket.create_connection((host, port), timeout=0.2):
             return True
     except OSError:
         return False
 
 
 def listener_running() -> bool | None:
+    """True/False from the process list; None when that can't be read (no psutil): then the
+    media server's port answers the question — only the listener runs it."""
     try:
         import psutil
     except ImportError:
-        return None
+        return port_open(livery.LIVERY_PORT)
     for p in psutil.process_iter(["cmdline"]):
         cmd = " ".join(p.info.get("cmdline") or [])
         if "livery.py" in cmd and "listen" in cmd:
@@ -79,24 +86,34 @@ def run_captured(fn, *args) -> str:
     return buf.getvalue().rstrip()
 
 
+def pack_theme(name: str, t: dict) -> Theme:
+    """The board in the pack's colors — the same six roles termwall and the apps get."""
+    from liverylib.apps import mix
+    return Theme(name=f"livery-{name}", primary=t["accent"], secondary=t["secondary"], accent=t["accent"],
+                 foreground=t["text"], background=t["bg"], surface=mix(t["bg"], t["faint"], 0.6),
+                 panel=t["faint"], success=t["secondary"], warning=mix(t["accent"], "#e0b050", 0.5),
+                 error="#e06070", dark=True)
+
+
 class Prompt(ModalScreen[str | None]):
     """One-line question. Enter = answer, Esc = cancel."""
 
     BINDINGS = [Binding("escape", "cancel", "cancel")]
-    DEFAULT_CSS = """
-    Prompt { align: center middle; }
-    #box { width: 76; height: auto; border: round $accent; padding: 1 2; background: $surface; }
-    #q { margin-bottom: 1; }
-    """
 
-    def __init__(self, question: str, placeholder: str = "", value: str = "", default: str | None = None):
+    def __init__(self, question: str, placeholder: str = "", value: str = "", default: str | None = None,
+                 title: str = "livery"):
         super().__init__()
-        self.question, self.placeholder, self.value, self.default = question, placeholder, value, default
+        self.question, self.placeholder, self.value, self.default, self.box_title = (
+            question, placeholder, value, default, title)
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="box"):
+        with Vertical(id="box", classes="modal"):
             yield Label(self.question, id="q")
             yield Input(value=self.value, placeholder=self.placeholder)
+
+    def on_mount(self) -> None:
+        self.query_one("#box").border_title = self.box_title
+        self.query_one(Input).focus()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self.dismiss(event.value.strip() or self.default)  # empty Enter = the default, if there is one
@@ -109,23 +126,22 @@ class Choice(ModalScreen[str | None]):
     """Pick one option from a list. Enter = pick, Esc = cancel."""
 
     BINDINGS = [Binding("escape", "cancel", "cancel")]
-    DEFAULT_CSS = """
-    Choice { align: center middle; }
-    #cbox { width: 76; height: auto; max-height: 80%; border: round $accent; padding: 1 2; background: $surface; }
-    #cq { margin-bottom: 1; }
-    #cbox OptionList { height: auto; max-height: 24; }
-    """
 
-    def __init__(self, question: str, options: list[tuple[str, str]]):
+    def __init__(self, question: str, options: list[tuple[str, str]], title: str = "livery"):
         super().__init__()
-        self.question, self.options = question, options
+        self.question, self.options, self.box_title = question, options, title
 
     def compose(self) -> ComposeResult:
         from textual.widgets import OptionList
         from textual.widgets.option_list import Option
-        with Vertical(id="cbox"):
+        with Vertical(id="cbox", classes="modal"):
             yield Label(self.question, id="cq")
             yield OptionList(*[Option(label, id=oid) for oid, label in self.options])
+
+    def on_mount(self) -> None:
+        self.query_one("#cbox").border_title = self.box_title
+        from textual.widgets import OptionList
+        self.query_one(OptionList).focus()
 
     def on_option_list_option_selected(self, event) -> None:
         self.dismiss(event.option.id)
@@ -134,8 +150,8 @@ class Choice(ModalScreen[str | None]):
         self.dismiss(None)
 
 
-# Everything the board can do: (action, key, label). The menu (m) lists them all, so nothing
-# has to be remembered; the footer only shows the everyday ones.
+# Everything the board can do: (action, key, label). The command palette (m / ctrl+p)
+# searches them all; the footer only shows the everyday keys.
 ACTIONS = [
     ("apply", "enter", "Switch to the selected pack"),
     ("add_image", "i", "New pack from an image or a video"),
@@ -158,45 +174,92 @@ ACTIONS = [
     ("quit", "q", "Quit"),
 ]
 EVERYDAY = {"apply", "menu", "set_key", "add_image", "place", "quit"}
+SHORT = {"apply": "apply", "set_key": "hotkey", "add_image": "new pack", "place": "screens", "quit": "quit"}
+
+
+class LiveryCommands(Provider):
+    """The command palette: every action, found by typing any part of its description."""
+
+    async def discover(self) -> Hits:
+        for action, key, label in ACTIONS:
+            yield Hit(1, Text(label), getattr(self.app, f"action_{action}"), help=f"key: {key}")
+
+    async def search(self, query: str) -> Hits:
+        matcher = self.matcher(query)
+        for action, key, label in ACTIONS:
+            score = matcher.match(f"{label} {action.replace('_', ' ')}")
+            if score > 0:
+                yield Hit(score, matcher.highlight(label), getattr(self.app, f"action_{action}"), help=f"key: {key}")
 
 
 class LiveryApp(App):
     TITLE = "livery"
-    SUB_TITLE = "wallpaper + palette → apps, LEDs, every screen   ·   m = everything"
+    COMMANDS = {LiveryCommands}
+    COMMAND_PALETTE_BINDING = "ctrl+p"
     CSS = """
-    #main { height: 1fr; }
-    #left { width: 2fr; }
-    #right { width: 1fr; min-width: 34; border-left: tall $panel; padding: 0 1; }
-    DataTable { height: auto; max-height: 50%; }
-    .caption { color: $text-muted; margin-top: 1; }
-    #log { height: 9; border-top: tall $panel; }
+    Screen { layout: vertical; }
+    #top { height: 3; padding: 1 2 0 2; background: $panel; color: $foreground; }
+    #main { height: 1fr; padding: 1 1 0 1; }
+    #left { width: 1fr; min-width: 44; margin: 0 1 0 0; }
+    #right { width: 46%; min-width: 50; }
+    .panel { border: round $foreground 30%; background: $surface; padding: 0 1; }
+    .panel:focus-within { border: round $accent; }
+    .panel { border-title-color: $foreground 70%; border-title-style: bold; }
+    .panel:focus-within { border-title-color: $accent; }
+    #slots { height: auto; max-height: 60%; }
+    #stashp { height: 1fr; min-height: 5; margin: 1 0 0 0; }
+    DataTable { height: auto; background: $surface; }
+    DataTable > .datatable--cursor { background: $accent 30%; color: $foreground; text-style: bold; }
+    DataTable > .datatable--header { background: $surface; color: $foreground 60%; text-style: none; }
+    #card { height: auto; }
+    #thumb { height: auto; min-height: 8; content-align: center middle; color: $foreground 50%; }
+    #cardbody { padding: 1 0 0 0; }
+    #state { height: 1fr; margin: 1 0 0 0; }
+    #log { height: 6; margin: 1 1 0 1; border: round $foreground 20%; background: $surface; }
+    .modal { width: 80; height: auto; max-height: 80%; border: round $accent; background: $panel; padding: 1 2; }
+    .modal { border-title-color: $accent; border-title-style: bold; }
+    Prompt, Choice { align: center middle; }
+    #q, #cq { margin-bottom: 1; }
+    .modal OptionList { height: auto; max-height: 24; background: $panel; border: none; }
+    .footer-key--key { color: $accent; text-style: bold; }
+    CommandPalette SearchIcon { display: none; }  /* no emoji anywhere */
     """
-    BINDINGS = [Binding("m", "menu", "menu")] + [
-        Binding(key, action, label.split(":")[0].split(" (")[0][:22], show=action in EVERYDAY)
+    BINDINGS = [Binding("m", "command_palette", "menu")] + [
+        Binding(key, action, SHORT.get(action, label[:22]), show=action in EVERYDAY)
         for action, key, label in ACTIONS if key != "enter"
     ] + [Binding("enter", "apply", "apply")]
 
     def compose(self) -> ComposeResult:
-        yield Header()
+        yield Static(id="top")
         with Horizontal(id="main"):
             with Vertical(id="left"):
-                yield Label("Hotkeys", classes="caption", id="keys-caption")
-                yield DataTable(id="keys", cursor_type="row", zebra_stripes=True)
-                yield Label("Stash (no hotkey)", classes="caption")
-                yield DataTable(id="stash", cursor_type="row", zebra_stripes=True)
+                with Vertical(id="slots", classes="panel"):
+                    yield DataTable(id="keys", cursor_type="row", show_header=True)
+                with Vertical(id="stashp", classes="panel"):
+                    yield DataTable(id="stash", cursor_type="row", show_header=False)
             with Vertical(id="right"):
-                yield Static(id="detail")
-                yield Static(id="status")
+                with Vertical(id="card", classes="panel"):
+                    yield Static(id="thumb")
+                    yield Static(id="cardbody")
+                yield Static(id="state", classes="panel")
         yield RichLog(id="log", markup=False, wrap=True)
         yield Footer()
 
     def on_mount(self) -> None:
+        self.query_one("#slots").border_title = "packs"
+        self.query_one("#stashp").border_title = "stash — no hotkey"
+        self.query_one("#card").border_title = "pack"
+        self.query_one("#state").border_title = "livery"
+        self.query_one("#log").border_title = "log"
         for tid in ("#keys", "#stash"):
             t = self.query_one(tid, DataTable)
-            t.add_columns("hotkey", "pack", "type", "palette", "LED", "")
+            t.add_columns("key", "pack", "kind", "palette", "")
+        self._themed = None
+        self._thumb_for = None
         self.refresh_all()
         self.query_one("#keys", DataTable).focus()
-        self.set_interval(5, self.refresh_status)
+        self.set_interval(1.0, self.follow_current)
+        self.set_interval(5.0, self.refresh_status)
 
     # ─── data ─────────────────────────────────────────────────────────────
 
@@ -222,6 +285,20 @@ class LiveryApp(App):
         name = self.selected()
         return None if not name or name.startswith(FREE) else name
 
+    def follow_current(self) -> None:
+        """Hotkeys switch packs behind the board's back: follow them (theme, marks)."""
+        cur = self.current_pack()
+        if cur != self._themed:
+            self.refresh_all()
+
+    def apply_theme(self, cur: str | None, data: dict) -> None:
+        if not cur or cur not in data["packs"] or cur == self._themed:
+            return
+        th = pack_theme(cur, data["packs"][cur]["theme"])
+        self.register_theme(th)
+        self.theme = th.name
+        self._themed = cur
+
     def refresh_all(self) -> None:
         try:
             data = self.packs()
@@ -229,8 +306,10 @@ class LiveryApp(App):
             self.log_line(f"packs.json: {e}")
             return
         cur = self.current_pack()
+        self.apply_theme(cur, data)
         keys = self.query_one("#keys", DataTable)
         stash = self.query_one("#stash", DataTable)
+        keep = {t: t.cursor_row for t in (keys, stash)}
         keys.clear()
         stash.clear()
         by_key = {livery.canonical(p["key"]): (n, p) for n, p in data["packs"].items() if p.get("key")}
@@ -239,82 +318,137 @@ class LiveryApp(App):
                 n, p = by_key[k]
                 keys.add_row(*self.row(k, n, p, cur), key=n)
             else:
-                keys.add_row(k, Text("— free —", style="dim"), "", "", "", "", key=f"{FREE}{k}")
-        for n, p in data["packs"].items():
-            if not p.get("key"):
-                stash.add_row(*self.row("", n, p, cur), key=n)
+                keys.add_row(Text(k, style="dim"), Text("free", style="dim italic"), "", "", "", key=f"{FREE}{k}")
+        stashed = [(n, p) for n, p in data["packs"].items() if not p.get("key")]
+        for n, p in stashed:
+            stash.add_row(*self.row("", n, p, cur), key=n)
+        for t, row in keep.items():
+            if t.row_count:
+                t.move_cursor(row=min(row, t.row_count - 1))
+        self.query_one("#stashp").border_title = f"stash — no hotkey ({len(stashed)})"
+        top = Text()
+        top.append(" livery ", style="bold reverse")
+        top.append("   now ", style="dim")
+        top.append(cur or "—", style="bold")
+        top.append("   engine ", style="dim")
+        top.append(livery.engine_of(data))
+        top.append("   screens ", style="dim")
+        top.append(", ".join(self.screen_names()))
+        top.append("   ·   m = menu", style="dim italic")
+        self.query_one("#top", Static).update(top)
         self.show_detail()
         self.refresh_status()
 
     def row(self, key: str, name: str, p: dict, cur: str | None):
-        import orgb
-        led = "#{:02x}{:02x}{:02x}".format(*orgb.led_rgb(p.get("led") or p["theme"]["accent"]))
         src = livery.pack_source(p)
-        mark = Text("● now", style="bold green") if name == cur else (
-            Text("⚠ file missing", style="yellow") if src and not os.path.exists(src) else Text(""))
+        mark = Text("● now", style="bold") if name == cur else (
+            Text("file missing", style="italic") if src and not os.path.exists(src) else Text(""))
         kind = livery.pack_kind(p)
-        return (key, Text(name, style="bold"), KIND_LABELS.get(kind, kind),
-                palette_strip(p["theme"]), swatch(led), mark)
+        return (Text(key, style="bold"), Text(name, style="bold" if name == cur else ""),
+                Text(KIND_LABELS.get(kind, kind), style="dim"), palette_strip(p["theme"]), mark)
 
     def show_detail(self) -> None:
         name = self.selected_pack()
-        box = self.query_one("#detail", Static)
+        body = self.query_one("#cardbody", Static)
         data = self.packs()
+        card = self.query_one("#card")
         if not name or name not in data["packs"]:
-            box.update(Text("Free slot — [a] from Workshop, [i] from an image.", style="dim"))
+            card.border_title = "free slot"
+            self.query_one("#thumb", Static).update(Text("\n\n\n\n\n[i] a picture  ·  [a] a Wallpaper Engine wallpaper",
+                                                         justify="center"))
+            self._thumb_for = None
+            body.update("")
             return
         p = data["packs"][name]
+        card.border_title = name
         t = Text()
-        t.append(f"{name}\n", style="bold")
         kind = KIND_NAMES.get(livery.pack_kind(p), livery.pack_kind(p))
         engine = p.get("engine") or livery.engine_of(data)
-        t.append(f"{p.get('key') or 'stash'} · {kind} · engine {engine}{' (own)' if p.get('engine') else ''}\n\n")
+        t.append(f"{p.get('key') or 'stash'}", style="bold")
+        t.append(f"  ·  {kind}  ·  engine {engine}{' (own)' if p.get('engine') else ''}\n\n", style="dim")
         for k in SWATCH_KEYS:
-            t.append_text(swatch(p["theme"][k], 4))
-            t.append(f" {k:10} {p['theme'][k]}\n")
-        if p.get("led"):
-            t.append_text(swatch(p["led"], 4))
-            t.append(f" led        {p['led']}\n")
-        from liverylib.screens import pack_screens, shown
+            t.append_text(swatch(p["theme"][k], 7))
+            t.append(" ")
         t.append("\n")
+        for k in SWATCH_KEYS:
+            t.append(f"{k[:7]:8}", style="dim")
+        t.append("\n")
+        from liverylib.screens import pack_screens, shown
         own = set(p.get("screens") or {}) | ({"main"} if livery.pack_source(p) else set())
+        lines = []
         for sname, entry in pack_screens(p, data).items():
             what = shown(entry)
             if what:
-                note = "" if sname in own else "  (screen default)"
-                t.append(f"{sname:9} {what[0]:9} {os.path.basename(what[1])}{note}\n", style="dim")
-        t.append("[p] put something on a screen", style="dim italic")
-        box.update(t)
+                lines.append((sname, what, sname not in own))
+        if lines:
+            t.append("\n")
+            for sname, (kind_, path), default in lines:
+                t.append(f"{sname:8}", style="bold")
+                t.append(f" {kind_:9} {os.path.basename(path)}")
+                t.append("  (screen default)\n" if default else "\n", style="dim italic")
+        body.update(t)
+        w, h = self.thumb_size()
+        if self._thumb_for != (name, w):
+            self._thumb_for = (name, w)
+            self.query_one("#thumb", Static).update(Text("\n" * (h // 4) + "loading the preview...", justify="center"))
+            self.load_thumb((name, w), p, w, h)
+
+    def thumb_size(self) -> tuple[int, int]:
+        """The preview fills the card's width at the screen's 16:9 (a half block is a square)."""
+        w = self.query_one("#card").content_region.width
+        if w < 20:
+            return THUMB_W, THUMB_H
+        w = min(w, 120)
+        return w, max(2, round(w * 9 / 16 / 2) * 2)
+
+    def on_resize(self, _event) -> None:
+        self.call_after_refresh(self.show_detail)
+
+    @work(thread=True, exclusive=True, group="thumb")
+    def load_thumb(self, name, pack: dict, w: int, h: int) -> None:
+        from liverylib import thumbs
+        try:
+            px = thumbs.pixels(pack, w, h)
+        except Exception:
+            px = None
+        art = thumbs.half_blocks(px, w, h) if px else Text(
+            "\n\n\n\n\n\n\nno preview for this kind of wallpaper", justify="center")
+        self.call_from_thread(self._show_thumb, name, art)
+
+    def _show_thumb(self, name: str, art) -> None:
+        if self._thumb_for == name:
+            self.query_one("#thumb", Static).update(art)
 
     def refresh_status(self) -> None:
-        def dot(ok):
-            return ("●", "green") if ok else (("?", "yellow") if ok is None else ("○", "red"))
+        def dot(t: Text, ok, label: str, note: str = "") -> None:
+            t.append(" ● " if ok else " ○ ", style="bold" if ok else "dim")
+            t.append(label, style="" if ok else "dim")
+            t.append(f"  {note}\n" if note else "\n", style="dim")
 
-        t = Text("\n")
         try:
             data = self.packs()
-            t.append("engine ", style="bold")
-            t.append(f"{livery.engine_of(data)}   ")
-            t.append("screens ", style="bold")
-            t.append(", ".join(self.screen_names()) + "\n")
         except Exception:
-            pass
-        t.append("\nServices\n", style="bold")
-        for label, ok in (("hotkey listener", listener_running()),
-                          ("termwall API :9002", port_open(9002)),
-                          ("images :9003", port_open(livery.LIVERY_PORT)),
-                          ("OpenRGB :6742", port_open(6742))):
-            ch, col = dot(ok)
-            t.append(f" {ch} ", style=col)
-            t.append(f"{label}\n")
+            return
+        t = Text()
+        dot(t, listener_running(), "hotkey listener", "the hotkeys" if listener_running() else "livery listen")
+        leds = data.get("leds", [])
+        if "openrgb" in leds:
+            dot(t, port_open(6742), "OpenRGB", ":6742")
+        if "wled" in leds and (data.get("wled") or {}).get("host"):
+            dot(t, port_open(80, data["wled"]["host"]), "WLED", data["wled"]["host"])
+        for other in (x for x in leds if x not in ("openrgb", "wled")):
+            dot(t, True, other, "plugin")
         try:
-            walls = livery.we_current(livery.we_exe().parent / "config.json")
-            t.append("\nWallpaper Engine\n", style="bold")
-            for mon, path in sorted(walls.items()):
-                t.append(f" {mon}: {os.path.basename(os.path.dirname(path))}/{os.path.basename(path)}\n", style="dim")
+            tw = livery.termwall_dir()
+            if (tw / "termwall_api.py").exists():
+                dot(t, port_open(9002), "termwall", ":9002")
         except Exception:
             pass
-        self.query_one("#status", Static).update(t)
+        apps = data.get("apps", [])
+        if apps:
+            t.append("\n apps  ", style="dim")
+            t.append(", ".join(apps) + "\n")
+        self.query_one("#state", Static).update(t)
 
     def log_line(self, text: str) -> None:
         if text:
@@ -332,7 +466,7 @@ class LiveryApp(App):
 
     @work(thread=True, exclusive=True)
     def run_job(self, label: str, fn, *args) -> None:
-        self.call_from_thread(self.log_line, f"▶ {label}")
+        self.call_from_thread(self.log_line, f"> {label}")
         out = run_captured(fn, *args)
         self.call_from_thread(self.log_line, out)
         self.call_from_thread(self.refresh_all)
@@ -423,7 +557,7 @@ class LiveryApp(App):
 
     # ─── everything else (the menu) ────────────────────────────────────────
 
-    def action_menu(self) -> None:
+    def action_menu(self) -> None:  # kept: m now opens the searchable command palette
         opts = [(a, f"{label}   [{key}]") for a, key, label in ACTIONS]
         self.push_screen(Choice("What do you want to do?", opts), lambda a: a and getattr(self, f"action_{a}")())
 

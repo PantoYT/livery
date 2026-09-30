@@ -1,80 +1,78 @@
 # Testing livery
 
-**livery** re-themes the whole desk with one key: the wallpaper, and under it the colors of
-Discord, Spotify, the browser and the RGB lighting. The palette is computed from the
-wallpaper by itself.
+**livery** switches the desktop theme with one key: the wallpaper plus matching colors for
+Discord, Spotify, the browser and RGB lighting. The palette is derived from the wallpaper.
 
-This is an early version (v0.1), tried on two PCs so far. **Your job is to break it** and
-write down where you got stuck. Every "I didn't know what to type" is livery's bug, not
-yours.
+Version v0.1, tested on two PCs so far. Expect bugs. Note every point where you got stuck
+or had to guess.
 
-## 1. Install (about 5 minutes)
+## 1. Install (~5 min)
 
-1. Unpack the ZIP (right-click → Extract All).
-2. Open the `livery` folder, click the address bar at the top, type `powershell`, Enter.
-3. Paste this into the blue window and press Enter:
+1. Extract the ZIP.
+2. In the `livery` folder, type `powershell` in the address bar and press Enter.
+3. Run:
 
-   ```powershell
+```powershell
    powershell -ExecutionPolicy Bypass -File install.ps1
-   ```
+```
 
-   Want videos as wallpapers too? Add ` -Ffmpeg` at the end.
+   For video wallpapers, append ` -Ffmpeg`.
 
-The installer gets Python if you don't have it and asks a few questions:
+The installer installs Python if missing, then asks:
 
-| question | what to answer |
+| question | answer |
 |---|---|
-| Which one shows your wallpaper packs? | the number of the monitor you want wallpapers on (Enter = the biggest) |
-| Engine | you have Wallpaper Engine → `we` (Enter, if it found it by itself) |
+| Which one shows your wallpaper packs? | monitor number for wallpapers (Enter = largest) |
+| Engine | `we` if you have Wallpaper Engine (Enter if auto-detected) |
 | Hotkey preset | Enter (`ctrl-alt` = Ctrl+Alt+1, 2, 3…) |
 | termwall | Enter (skip) |
-| Color your RGB with OpenRGB? | `y` only if you have OpenRGB (see step 4) |
-| A picture for your first pack | paste the path of some picture (right-click the file → Copy as path) |
+| Color your RGB with OpenRGB? | `y` only if you use OpenRGB (see section 4) |
+| A picture for your first pack | path to an image (right-click → Copy as path) |
 
-## 2. The basics (the most important part to test)
+## 2. Basics (priority)
 
-Open a **new** terminal window and type `livery` — the board opens.
+Open a **new** terminal and run `livery` to open the board.
 
-- **`m`** — the menu with everything livery can do. Start there.
-- **`i`** — a new pack from a picture. Make 2–3 packs from different pictures.
-- **`a`** — a new pack from a Wallpaper Engine wallpaper (the number from its Workshop link,
-  or Enter = what's on screen now).
+- **`m`** — menu with all functions.
+- **`i`** — new pack from an image. Create 2–3 from different images.
+- **`a`** — new pack from a Wallpaper Engine wallpaper (Workshop ID, or Enter = current
+  wallpaper).
 - **Enter** — switch to the selected pack.
-- **Ctrl+Alt+1, 2, 3…** — switching by hotkey, without the board.
+- **Ctrl+Alt+1, 2, 3…** — switch via hotkey.
 
 Check:
-- does the wallpaper change smoothly;
-- do the palette's colors match the wallpaper (if not: `m` → "Recompute the palette");
-- do the hotkeys still work after a restart.
+- wallpaper transition is smooth;
+- palette matches the wallpaper (if not: `m` → "Recompute the palette");
+- hotkeys work after a reboot.
 
-## 3. Discord and Spotify (if you like)
+## 3. Discord and Spotify (optional)
 
-They need add-ons:
-- **Discord** needs [Vencord](https://vencord.dev);
-- **Spotify** needs [Spicetify](https://spicetify.app).
+Requirements:
+- **Discord:** [Vencord](https://vencord.dev)
+- **Spotify:** [Spicetify](https://spicetify.app)
 
-Then in the board: **`m` → "Apps in the pack's colors"**; Enter on an app turns it on or
-off. Discord changes colors right away; Spotify restarts once, then changes live. Turning
-it off gives the app its own colors back.
+Board: **`m` → "Apps in the pack's colors"**, Enter toggles an app. Discord updates
+immediately; Spotify restarts once, then updates live. Disabling restores the app's
+default colors.
 
-## 4. RGB through OpenRGB (if you want to play)
+## 4. RGB via OpenRGB
 
-1. Get OpenRGB: [openrgb.org](https://openrgb.org). Run it **as administrator** the first
-   time (only then does it see the RAM).
-2. In OpenRGB: **Settings → SDK Server → Start server**. Ideally also tick "Start at login"
-   and "Start server" — but run only **one** OpenRGB.
-3. Turn off RGB control in your vendor's app (Armoury Crate, iCUE, Gigabyte Control Center…),
-   or whoever writes last wins.
-4. In a terminal: `livery setup`, answer `y` to the OpenRGB question.
+1. Install [OpenRGB](https://openrgb.org). First launch **as administrator** (required for
+   RAM detection).
+2. **Settings → SDK Server → Start server**. Optionally enable "Start at login" and "Start
+   server". Run only **one** OpenRGB instance.
+3. Disable RGB control in vendor software (Armoury Crate, iCUE, Gigabyte Control Center…),
+   otherwise the last writer wins.
+4. Run `livery setup`, answer `y` to the OpenRGB question.
 
-Switch packs: RAM, motherboard and fans should take the palette's accent color.
+Expected: on pack switch, RAM, motherboard and fans take the palette's accent color.
 
-## 5. What to send back
+## 5. Report
 
-- Every place where you **stopped or had to guess**.
-- The **full text** of every error — a screenshot or the copied text, all of it.
-- What looked **good** and what looked **bad** (flicker, wrong colors, slow transitions).
-- Your setup: how many monitors, which keyboard, whether you have Wallpaper Engine.
+- Every point where you **stopped or guessed**.
+- **Full text** of every error (screenshot or copied text, complete).
+- What looked **good** / **bad** (flicker, wrong colors, slow transitions).
+- Setup: number of monitors, keyboard, Wallpaper Engine yes/no.
 
 ## Uninstall
 
@@ -84,5 +82,4 @@ In the `livery` folder, in PowerShell:
 powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall -RemoveSettings
 ```
 
-The apps get their own colors back, the autostart and the PATH entry are removed. Python
-stays.
+Restores app colors, removes autostart and the PATH entry. Python is not removed.

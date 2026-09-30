@@ -522,7 +522,7 @@ def apply(name: str, dry_run: bool = False) -> None:
     if name not in data["packs"]:
         sys.exit(f"no pack {name!r}; there are: {', '.join(data['packs'])}")
     p = data["packs"][name]
-    print(f"▶ {name}")
+    print(f"> {name}")
     if dry_run:
         print("  termwall:", termwall_dir() / "theme.json", p["theme"])
     else:

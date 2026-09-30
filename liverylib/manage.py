@@ -358,7 +358,7 @@ def place(name: str, screen: str, file: str | None) -> None:
     if file and screen != "main":
         warn = clash(p["theme"], screen_pixels(kind, f.as_posix()))
         if warn:
-            print(f"  ⚠ {screen} may clash with the palette: {warn}. `livery palette {name} all` computes "
+            print(f"  warning: {screen} may clash with the palette: {warn}. `livery palette {name} all` computes "
                   "the palette from every screen instead.")
 
 
@@ -502,7 +502,7 @@ def cmd_list() -> None:
     def row(n, p, key):
         t = p["theme"]
         src = pack_source(p)
-        gone = "" if not src or os.path.exists(src) else "  ⚠ file missing (unsubscribed?)"
+        gone = "" if not src or os.path.exists(src) else "  file missing (unsubscribed?)"
         kind = {"image": "img", "video": "vid", "baked": "bak", "scene": "we ", "screens": "scr", "web": "web"}[pack_kind(p)]
         more = f"  +{', '.join(p['screens'])}" if p.get("screens") else ""
         print(f"  {key:16} {kind} {n:12} {t['bg']} {t['accent']} {t['secondary']}{more}{gone}")

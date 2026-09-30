@@ -176,7 +176,28 @@ def save_json(path: Path, data) -> None:
         path.write_text(text, encoding="utf-8")
 
 def termwall_dir() -> Path:
-    return Path(os.environ.get("LIVERY_TERMWALL", HERE.parent / "termwall"))
+    """Where termwall (github.com/PantoYT/termwall) reads its theme.json: $LIVERY_TERMWALL,
+    "termwall" in packs.json, a termwall folder next to livery, else the one Wallpaper Engine
+    holds (projects/myprojects/termwall, when it is a junction to the repo: the API reads
+    theme.json next to itself). A path that doesn't exist = no termwall, skipped."""
+    if os.environ.get("LIVERY_TERMWALL"):
+        return Path(os.environ["LIVERY_TERMWALL"])
+    try:
+        cfg = json.loads(PACKS.read_text(encoding="utf-8")).get("termwall")
+        if cfg:
+            return Path(cfg)
+    except (OSError, ValueError):
+        pass
+    sibling = HERE.parent / "termwall"
+    if (sibling / "termwall_api.py").exists():
+        return sibling
+    try:
+        we = we_exe().parent / "projects" / "myprojects" / "termwall"
+        if (we / "termwall_api.py").exists():  # a junction to the repo; a plain WE copy has no API
+            return we
+    except Exception:
+        pass
+    return sibling
 
 # ─── Wallpaper Engine ────────────────────────────────────────────────────────
 

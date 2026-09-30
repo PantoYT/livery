@@ -152,6 +152,19 @@ single color.
 python palette.py IMAGE --compare bg=#171717 accent=#b5f4e7   # proposal + diff vs reference
 ```
 
+## termwall
+
+[termwall](https://github.com/PantoYT/termwall) is a live, fastfetch-style system-stats
+wallpaper for a second monitor; livery writes the palette into its `theme.json` on every
+switch and it recolors within a second. To hook it up:
+
+1. Download termwall (Code → Download ZIP) anywhere, `pip install psutil`, and start its API
+   (`termwall-api.vbs`, or put a shortcut to it in `shell:startup`).
+2. In Wallpaper Engine: Open wallpaper → Open from file → termwall's `index.html` → pick the
+   monitor (or `livery place PACK side C:\path	ermwall\index.html` / a screen `default`).
+3. Tell livery where it is: `livery setup` asks, or `"termwall": "C:/path/to/termwall"` in
+   packs.json. A termwall folder next to livery's is found by itself.
+
 ## Apps
 
 `livery apps on discord|spotify|vivaldi|firefox|chrome`; `off` puts the original back. Each app

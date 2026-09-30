@@ -101,10 +101,20 @@ def setup(args: list[str]) -> None:
             if p.get("key") and canonical(p["key"]) not in data["hotkeys"]:
                 p["key"] = None
 
+    # 4. termwall (optional): the live system-stats wallpaper that follows the palette
+    tw = termwall_dir()
+    if (tw / "termwall_api.py").exists():
+        print(f"\ntermwall: found in {tw} — it follows the palette")
+    else:
+        p = ask_path("\ntermwall (github.com/PantoYT/termwall) — where is its folder? Only if you use it",
+                     "termwall_api.py")
+        if p:
+            data["termwall"] = str(Path(p).parent)
+
     save_json(PACKS, validate(data))
     print(f"\nsaved {PACKS}")
 
-    # 4. first pack
+    # 5. first pack
     if not data["packs"]:
         pic = ask("\nA picture for your first pack (paste a path, Enter = later)")
         if pic and Path(pic).is_file():
@@ -114,7 +124,7 @@ def setup(args: list[str]) -> None:
         elif pic:
             print(f"  not a file: {pic} — later: livery image NAME FILE {data['hotkeys'][0]}")
 
-    # 5. what's next
+    # 6. what's next
     print("\nNext:")
     if not shutil.which("ffmpeg"):
         print("  · videos and baking need ffmpeg — install.ps1 -Ffmpeg gets it (optional)")

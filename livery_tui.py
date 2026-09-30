@@ -1,8 +1,8 @@
 """livery board — the packs in the terminal (Textual). `livery` with no arguments opens it.
 
 The board wears the current pack's palette, shows the wallpaper itself (half-block pixels),
-and every action is one search away: m (or ctrl+p) opens the command palette — type a few
-letters ("pal", "screen", "apps") and Enter. Everyday keys: enter apply · i new pack from a
+and every action is close: m opens the menu (three columns, arrows and Enter), ctrl+p searches
+all of them — type a few letters ("pal", "screen", "apps") and Enter. Everyday keys: enter apply · i new pack from a
 picture · k hotkey · p put on a screen · q quit.
 
 Everything goes through the same functions as the CLI (livery.py), so the board and the
@@ -150,8 +150,8 @@ class Choice(ModalScreen[str | None]):
         self.dismiss(None)
 
 
-# Everything the board can do: (action, key, label). The command palette (m / ctrl+p)
-# searches them all; the footer only shows the everyday keys.
+# Everything the board can do: (action, key, label). The command palette (ctrl+p) searches
+# them all, the menu (m) groups them (MENU); the footer only shows the everyday keys.
 ACTIONS = [
     ("apply", "enter", "Switch to the selected pack"),
     ("add_image", "i", "New pack from an image or a video"),
@@ -175,6 +175,61 @@ ACTIONS = [
 ]
 EVERYDAY = {"apply", "menu", "set_key", "add_image", "place", "quit"}
 SHORT = {"apply": "apply", "set_key": "hotkey", "add_image": "new pack", "place": "screens", "quit": "quit"}
+
+
+# The menu (m): the same actions, grouped, with short names and the key on the same line.
+MENU = [
+    ("This pack", [("apply", "Apply"), ("set_key", "Hotkey"), ("place", "Put on a screen"),
+                   ("edit_color", "Change a color"), ("palette", "Recompute palette"),
+                   ("transition", "Transition"), ("pack_engine", "Engine for this pack"),
+                   ("bake", "Bake / play live"), ("poster", "Re-grab poster"), ("remove", "Delete")]),
+    ("New pack", [("add_image", "From a picture or video"), ("add_workshop", "From Wallpaper Engine")]),
+    ("Setup", [("engine", "Wallpaper engine"), ("screens", "Monitors"), ("apps", "Apps"),
+               ("hotkeys", "Hotkey slots"), ("auto", "Schedule and shuffle"), ("search", "Search everything"),
+               ("quit", "Quit")]),
+]
+KEY_OF = {a: k for a, k, _ in ACTIONS} | {"search": "ctrl+p"}
+
+
+class MenuScreen(ModalScreen[str | None]):
+    """Three columns of actions. Up/down within a column, left/right between them, Enter runs."""
+
+    BINDINGS = [Binding("escape", "cancel", "cancel"), Binding("left", "col(-1)", show=False),
+                Binding("right", "col(1)", show=False)]
+
+    def __init__(self, pack: str | None):
+        super().__init__()
+        self.pack = pack
+
+    def compose(self) -> ComposeResult:
+        from textual.widgets import OptionList
+        from textual.widgets.option_list import Option
+        with Horizontal(id="menu", classes="modal"):
+            for title, items in MENU:
+                with Vertical(classes="menucol"):
+                    head = f"{title}: {self.pack}" if title == "This pack" and self.pack else title
+                    yield Label(head, classes="menuhead")
+                    opts = []
+                    for action, label in items:
+                        t = Text(f"{label:<26}")
+                        t.append(KEY_OF.get(action, ""), style="bold")
+                        opts.append(Option(t, id=action))
+                    yield OptionList(*opts, classes="menulist")
+
+    def on_mount(self) -> None:
+        self.query_one("#menu").border_title = "livery"
+        self.query(".menulist").first().focus()
+
+    def action_col(self, step: int) -> None:
+        lists = list(self.query(".menulist"))
+        now = next((i for i, w in enumerate(lists) if w.has_focus), 0)
+        lists[(now + step) % len(lists)].focus()
+
+    def on_option_list_option_selected(self, event) -> None:
+        self.dismiss(event.option.id)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
 
 
 class LiveryCommands(Provider):
@@ -214,8 +269,8 @@ class LiveryApp(App):
     #card { height: auto; }
     #thumb { height: auto; min-height: 8; content-align: center middle; color: $foreground 50%; }
     #cardbody { padding: 1 0 0 0; }
-    #state { height: 1fr; margin: 1 0 0 0; }
-    #log { height: 6; margin: 1 1 0 1; border: round $foreground 20%; background: $surface; }
+    #state { height: auto; margin: 1 0 0 0; }
+    #log { height: 10; margin: 1 1 0 1; border: round $foreground 20%; background: $surface; }
     .modal { width: 80; height: auto; max-height: 80%; border: round $accent; background: $panel; padding: 1 2; }
     .modal { border-title-color: $accent; border-title-style: bold; }
     Prompt, Choice { align: center middle; }
@@ -223,8 +278,14 @@ class LiveryApp(App):
     .modal OptionList { height: auto; max-height: 24; background: $panel; border: none; }
     .footer-key--key { color: $accent; text-style: bold; }
     CommandPalette SearchIcon { display: none; }  /* no emoji anywhere */
+    MenuScreen { align: center middle; }
+    #menu { width: auto; height: auto; padding: 1 1; }
+    .menucol { width: 36; height: auto; margin: 0 1; }
+    .menuhead { color: $accent; text-style: bold; margin: 0 0 1 1; }
+    .menulist { height: auto; background: $panel; border: none; }
+    .menulist:focus { background: $surface; }
     """
-    BINDINGS = [Binding("m", "command_palette", "menu")] + [
+    BINDINGS = [Binding("m", "menu", "menu")] + [
         Binding(key, action, SHORT.get(action, label[:22]), show=action in EVERYDAY)
         for action, key, label in ACTIONS if key != "enter"
     ] + [Binding("enter", "apply", "apply")]
@@ -237,11 +298,11 @@ class LiveryApp(App):
                     yield DataTable(id="keys", cursor_type="row", show_header=True)
                 with Vertical(id="stashp", classes="panel"):
                     yield DataTable(id="stash", cursor_type="row", show_header=False)
+                yield Static(id="state", classes="panel")
             with Vertical(id="right"):
                 with Vertical(id="card", classes="panel"):
                     yield Static(id="thumb")
                     yield Static(id="cardbody")
-                yield Static(id="state", classes="panel")
         yield RichLog(id="log", markup=False, wrap=True)
         yield Footer()
 
@@ -394,12 +455,13 @@ class LiveryApp(App):
             self.load_thumb((name, w), p, w, h)
 
     def thumb_size(self) -> tuple[int, int]:
-        """The preview fills the card's width at the screen's 16:9 (a half block is a square)."""
+        """(columns, rows) of the preview: the card's width, at 16:9 — a character cell is about
+        twice as tall as wide, so rows = columns * 9/32."""
         w = self.query_one("#card").content_region.width
         if w < 20:
-            return THUMB_W, THUMB_H
+            return THUMB_W, THUMB_H // 2
         w = min(w, 120)
-        return w, max(2, round(w * 9 / 16 / 2) * 2)
+        return w, max(1, round(w * 9 / 32))
 
     def on_resize(self, _event) -> None:
         self.call_after_refresh(self.show_detail)
@@ -408,10 +470,10 @@ class LiveryApp(App):
     def load_thumb(self, name, pack: dict, w: int, h: int) -> None:
         from liverylib import thumbs
         try:
-            px = thumbs.pixels(pack, w, h)
+            px = thumbs.pixels(pack, w * 2, h * 2, aspect=16 / 9)  # 2x2 pixels per character
         except Exception:
             px = None
-        art = thumbs.half_blocks(px, w, h) if px else Text(
+        art = thumbs.quadrants(px, w * 2, h * 2) if px else Text(
             "\n\n\n\n\n\n\nno preview for this kind of wallpaper", justify="center")
         self.call_from_thread(self._show_thumb, name, art)
 
@@ -430,7 +492,7 @@ class LiveryApp(App):
         except Exception:
             return
         t = Text()
-        dot(t, listener_running(), "hotkey listener", "the hotkeys" if listener_running() else "livery listen")
+        dot(t, listener_running(), "listener", f":{livery.LIVERY_PORT}" if listener_running() else "not running: livery listen")
         leds = data.get("leds", [])
         if "openrgb" in leds:
             dot(t, port_open(6742), "OpenRGB", ":6742")
@@ -557,9 +619,13 @@ class LiveryApp(App):
 
     # ─── everything else (the menu) ────────────────────────────────────────
 
-    def action_menu(self) -> None:  # kept: m now opens the searchable command palette
-        opts = [(a, f"{label}   [{key}]") for a, key, label in ACTIONS]
-        self.push_screen(Choice("What do you want to do?", opts), lambda a: a and getattr(self, f"action_{a}")())
+    def action_menu(self) -> None:
+        def run(a):
+            if a == "search":
+                self.action_command_palette()
+            elif a:
+                getattr(self, f"action_{a}")()
+        self.push_screen(MenuScreen(self.selected_pack()), run)
 
     def quick(self, fn, *args) -> None:
         """A fast command: run it now, show what it printed, redraw."""

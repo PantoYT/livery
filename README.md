@@ -54,7 +54,8 @@ that's set, else next to the code if a `packs.json` is there (portable), else
 ## Packs
 
 ```
-livery                                  the board (TUI) — m opens a menu with everything below
+livery                                  the board (TUI): m menu, ? help, l console (full output
+                                        and the listener's log), L start/restart the listener
 livery setup                            first run again: monitors, engine, hotkeys
 livery list                             packs, hotkeys, stash
 livery apply NAME [--dry-run]           switch
@@ -79,7 +80,10 @@ livery apps intensity 0-100 [NAME]      how much accent goes into an app's tint
 livery hotkeys [PRESET [N]]             list slots / N slots from ctrl-alt, ctrl-alt-numpad, fkeys
 livery hotkeys add COMBO | remove N     as many slots as you like
 livery hotkeys set N COMBO              any combo for slot N, e.g. ctrl+shift+f1
+livery mute [on|off]                    wallpaper sound in Wallpaper Engine / Lively
+livery port [N|auto]                    the listener's local port (default 9003)
 livery listen                           hotkey listener
+livery restart                          stop this setup's listener, start a new one
 livery selftest
 ```
 
@@ -229,12 +233,16 @@ merge_block, intensity`). A plugin that fails never blocks a switch.
 
 ## Local servers
 
-The media server (`127.0.0.1:9003`) only answers requests that carry a random per-start token
+The media server (`127.0.0.1:9003`, or `"port"` in packs.json) only answers requests that carry a random per-start token
 (written next to the wallpaper page as `token.js`) and a loopback `Host` header; `/palette`
 (colors only) is open to local app themes. A web page in a browser can't read your disk, so
 it can't learn the token; the wallpaper reloads itself when the token changes.
 
 ## Pitfalls
+
+- **Port 9003 taken** (Xdebug uses it by default): the wallpaper page then talks to the
+  other program and image packs show for a moment, then vanish. `livery setup` and the
+  board's `L` pick a free port; `livery port` tells you who holds it.
 
 - Wallpaper Engine keeps its own **copy** of a project added with "Open from file"; livery
   writes its project straight into WE's `projects/myprojects`.

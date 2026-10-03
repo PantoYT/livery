@@ -134,3 +134,55 @@ def validate_screens(pack_name: str, pack: dict, data: dict) -> None:
 def rect_of(n: int, work: bool = False) -> tuple[int, int, int, int] | None:
     """A display's rectangle; work=True leaves out the taskbar."""
     return next((d["work" if work else "rect"] for d in displays() if d["n"] == n), None)
+
+
+def positions(present: list[dict]) -> dict[int, str]:
+    """n → "left" / "middle" / "right" (or "top" / "bottom" for a vertical stack), from where
+    Windows' display settings place each monitor. One monitor → "only"."""
+    if len(present) < 2:
+        return {d["n"]: "only" for d in present}
+    cx = {d["n"]: (d["rect"][0] + d["rect"][2]) / 2 for d in present}
+    cy = {d["n"]: (d["rect"][1] + d["rect"][3]) / 2 for d in present}
+    horizontal = max(cx.values()) - min(cx.values()) >= max(cy.values()) - min(cy.values())
+    order = sorted(present, key=lambda d: cx[d["n"]] if horizontal else cy[d["n"]])
+    ends = ("left", "right") if horizontal else ("top", "bottom")
+    out = {}
+    for i, d in enumerate(order):
+        out[d["n"]] = ends[0] if i == 0 else ends[1] if i == len(order) - 1 else "middle"
+    return out
+
+
+def describe(d: dict, pos: str) -> str:
+    """"2: 2560×1440, right, Windows main display"."""
+    return (f"{d['n']}: {d['w']}x{d['h']}" + ("" if pos == "only" else f", {pos}")
+            + (", Windows main display" if d["primary"] else ""))
+
+
+def identify(present: list[dict] | None = None, seconds: float = 4.0) -> bool:
+    """A big number on every monitor for a few seconds, like Windows' "Identify" — so nobody
+    has to guess which display is 1 and which is 2. False when tkinter isn't there."""
+    try:
+        import tkinter as tk
+    except ImportError:
+        return False
+    present = present if present is not None else displays()  # makes the process DPI aware too
+    try:
+        root = tk.Tk()
+        root.withdraw()
+        for d in present:
+            l, t, r, b = d["rect"]
+            w = tk.Toplevel(root)
+            w.overrideredirect(True)
+            w.attributes("-topmost", True)
+            size = min(r - l, b - t) // 3
+            w.geometry(f"{size}x{size}+{l + (r - l - size) // 2}+{t + (b - t - size) // 2}")
+            w.configure(bg="#111111")
+            tk.Label(w, text=str(d["n"]), fg="#ffffff", bg="#111111",
+                     font=("Segoe UI", -int(size * 0.6), "bold")).pack(expand=True)
+            tk.Label(w, text=f"{d['w']}×{d['h']}", fg="#aaaaaa", bg="#111111",
+                     font=("Segoe UI", -max(12, size // 14))).pack(pady=(0, size // 12))
+        root.after(int(seconds * 1000), root.destroy)
+        root.mainloop()
+        return True
+    except Exception:
+        return False

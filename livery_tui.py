@@ -58,31 +58,52 @@ def port_open(port: int, host: str = "127.0.0.1") -> bool:
         return False
 
 
-def listener_running() -> bool | None:
-    """True/False from the process list; None when that can't be read (no psutil): then the
-    media server's port answers the question — only the listener runs it."""
+def line_style(line: str) -> str:
+    """Errors stand out; a traceback's inner lines stay quiet (they are for the bug report)."""
+    low = line.strip().lower()
+    if low.startswith(("error", "warning")) or any(w in low for w in (" error:", "error in ", "taken", "not found")):
+        return "bold red"
+    if line.startswith(("  ", "Traceback")) and ("File \"" in line or line.startswith("Traceback") or
+                                                 line.strip().startswith(("~", "^"))):
+        return "dim"
+    return "bold" if line.startswith(">") else ""
+
+
+def listener_state() -> str:
+    """"livery" (the listener answers on its port), "other" (another program holds the port)
+    or "free" (nothing there: the listener isn't running)."""
+    return livery.port_owner(livery.LIVERY_PORT)
+
+
+BOARD_LOG = livery.STATE / "board.log"
+
+
+def _to_file(text: str) -> None:
+    """Everything the board shows also goes to state/board.log — for bug reports."""
+    import datetime
     try:
-        import psutil
-    except ImportError:
-        return port_open(livery.LIVERY_PORT)
-    for p in psutil.process_iter(["cmdline"]):
-        cmd = " ".join(p.info.get("cmdline") or [])
-        if "livery.py" in cmd and "listen" in cmd:
-            return True
-    return False
+        BOARD_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with open(BOARD_LOG, "a", encoding="utf-8") as f:
+            for line in text.splitlines():
+                f.write(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} {line}\n")
+    except OSError:
+        pass
 
 
 def run_captured(fn, *args) -> str:
-    """livery.py functions print and sys.exit on errors — turn both into text for the log."""
+    """livery.py functions print and sys.exit on errors — turn both into text for the log.
+    stderr and the full traceback of anything unexpected are kept too: a bug report needs them."""
+    import traceback
     buf = io.StringIO()
     try:
-        with contextlib.redirect_stdout(buf):
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
             fn(*args)
     except SystemExit as e:
         if e.code not in (None, 0):
             buf.write(f"error: {e.code}\n")
     except Exception as e:  # the board must survive anything a command does
         buf.write(f"error: {type(e).__name__}: {e}\n")
+        buf.write("".join(traceback.format_exc()))
     return buf.getvalue().rstrip()
 
 
@@ -150,6 +171,114 @@ class Choice(ModalScreen[str | None]):
         self.dismiss(None)
 
 
+class ConsoleScreen(ModalScreen[None]):
+    """Everything: the board's own output (tracebacks too) and the listener's log, which is
+    where hotkey presses, wallpaper switches and their errors go. Esc closes."""
+
+    BINDINGS = [Binding("escape", "close", "close"), Binding("l", "close", show=False),
+                Binding("c", "copy_path", "where the logs are")]
+
+    def __init__(self, history: list[str]):
+        super().__init__()
+        self.history = history
+        self._listen_pos = 0
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="conbox"):
+            yield Label("board", classes="conhead")
+            yield RichLog(id="conboard", markup=False, wrap=True, highlight=False)
+            yield Label("listener  (state/listen.log)", classes="conhead")
+            yield RichLog(id="conlisten", markup=False, wrap=True, highlight=False)
+            yield Footer()
+
+    def on_mount(self) -> None:
+        self.query_one("#conbox").border_title = "console  ·  Esc closes"
+        for text in self.history:
+            self.add(text)
+        self.app.console_screen = self
+        self.tail_listener(first=True)
+        self.set_interval(1.0, self.tail_listener)
+
+    def add(self, text: str) -> None:
+        log = self.query_one("#conboard", RichLog)
+        for line in text.splitlines():
+            log.write(Text(line, style=line_style(line)))
+
+    def tail_listener(self, first: bool = False) -> None:
+        f = livery.STATE / "listen.log"
+        try:
+            size = f.stat().st_size
+            if first:
+                self._listen_pos = max(0, size - 20000)  # the last ~20 kB
+            if size < self._listen_pos:
+                self._listen_pos = 0  # a new log
+            if size == self._listen_pos:
+                return
+            with open(f, "rb") as fh:
+                fh.seek(self._listen_pos)
+                chunk = fh.read().decode("utf-8", "replace")
+                self._listen_pos = fh.tell()
+        except OSError:
+            if first:
+                self.query_one("#conlisten", RichLog).write(
+                    Text(f"no listener log yet ({f}) — the listener writes it when it runs hidden", style="dim"))
+            return
+        log = self.query_one("#conlisten", RichLog)
+        for line in chunk.splitlines():
+            log.write(Text(line, style=line_style(line)))
+
+    def action_copy_path(self) -> None:
+        self.query_one("#conboard", RichLog).write(
+            Text(f"logs: {BOARD_LOG}  and  {livery.STATE / 'listen.log'}", style="bold"))
+
+    def action_close(self) -> None:
+        self.app.console_screen = None
+        self.dismiss(None)
+
+
+HELP = """HOW LIVERY WORKS
+
+A pack is one wallpaper plus six colors taken from it. Switching a pack changes the
+wallpaper and recolors whatever follows the palette: Discord, Spotify, the browser, RGB.
+
+  1. Make packs:   i = from a picture or video file    a = from a Wallpaper Engine wallpaper
+  2. Switch:       arrows to pick, Enter to switch. Or the hotkey shown in the "key" column
+                   (Ctrl+Alt+1, 2, 3... by default), from anywhere, board closed.
+  3. Hotkeys:      k gives the selected pack a key. Packs without one sit in the stash.
+
+THE LISTENER
+
+Hotkeys, and image or video wallpapers, need the listener: a small hidden program that
+starts at logon. The status panel shows whether it runs. If it doesn't: press L.
+If its port is taken by another program, L picks a free port and restarts it.
+
+WHEN SOMETHING GOES WRONG
+
+  l opens the console: everything the board did, full errors, and the listener's log.
+  The same text is in state/board.log and state/listen.log — send those with a bug report.
+
+OTHER KEYS
+
+  m  the menu, everything grouped       ctrl+p  search all actions by name
+  M  wallpaper sound on/off             e  change a color     c  recompute the palette
+  q  quit                               Esc  closes any dialog
+"""
+
+
+class HelpScreen(ModalScreen[None]):
+    BINDINGS = [Binding("escape", "close", "close"), Binding("question_mark", "close", show=False)]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="helpbox", classes="modal"):
+            yield Static(Text(HELP))
+
+    def on_mount(self) -> None:
+        self.query_one("#helpbox").border_title = "help  ·  Esc closes"
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
 # Everything the board can do: (action, key, label). The command palette (ctrl+p) searches
 # them all, the menu (m) groups them (MENU); the footer only shows the everyday keys.
 ACTIONS = [
@@ -170,11 +299,17 @@ ACTIONS = [
     ("apps", "A", "Apps in the pack's colors: Discord, Spotify, browsers…"),
     ("hotkeys", "h", "Hotkey slots: preset, add, remove, change"),
     ("auto", "S", "Schedule, shuffle, the pack at logon"),
+    ("mute", "M", "Wallpaper sound on / off"),
+    ("listener", "L", "Start or restart the listener (hotkeys, picture switching)"),
+    ("console", "l", "Console: full output, errors, the listener's log"),
+    ("help", "question_mark", "Help: how livery works"),
     ("refresh", "r", "Refresh"),
     ("quit", "q", "Quit"),
 ]
-EVERYDAY = {"apply", "menu", "set_key", "add_image", "place", "quit"}
-SHORT = {"apply": "apply", "set_key": "hotkey", "add_image": "new pack", "place": "screens", "quit": "quit"}
+EVERYDAY = {"apply", "menu", "set_key", "add_image", "console", "help", "quit"}
+SHORT = {"apply": "apply", "set_key": "hotkey", "add_image": "new pack", "place": "screens", "quit": "quit",
+         "console": "console", "help": "help"}
+KEY_LABEL = {"question_mark": "?"}
 
 
 # The menu (m): the same actions, grouped, with short names and the key on the same line.
@@ -185,10 +320,11 @@ MENU = [
                    ("bake", "Bake / play live"), ("poster", "Re-grab poster"), ("remove", "Delete")]),
     ("New pack", [("add_image", "From a picture or video"), ("add_workshop", "From Wallpaper Engine")]),
     ("Setup", [("engine", "Wallpaper engine"), ("screens", "Monitors"), ("apps", "Apps"),
-               ("hotkeys", "Hotkey slots"), ("auto", "Schedule and shuffle"), ("search", "Search everything"),
-               ("quit", "Quit")]),
+               ("hotkeys", "Hotkey slots"), ("auto", "Schedule and shuffle"), ("mute", "Sound on / off"),
+               ("listener", "Start the listener"), ("console", "Console"), ("help", "Help"),
+               ("search", "Search everything"), ("quit", "Quit")]),
 ]
-KEY_OF = {a: k for a, k, _ in ACTIONS} | {"search": "ctrl+p"}
+KEY_OF = {a: KEY_LABEL.get(k, k) for a, k, _ in ACTIONS} | {"search": "ctrl+p"}
 
 
 class MenuScreen(ModalScreen[str | None]):
@@ -237,14 +373,14 @@ class LiveryCommands(Provider):
 
     async def discover(self) -> Hits:
         for action, key, label in ACTIONS:
-            yield Hit(1, Text(label), getattr(self.app, f"action_{action}"), help=f"key: {key}")
+            yield Hit(1, Text(label), getattr(self.app, f"action_{action}"), help=f"key: {KEY_LABEL.get(key, key)}")
 
     async def search(self, query: str) -> Hits:
         matcher = self.matcher(query)
         for action, key, label in ACTIONS:
             score = matcher.match(f"{label} {action.replace('_', ' ')}")
             if score > 0:
-                yield Hit(score, matcher.highlight(label), getattr(self.app, f"action_{action}"), help=f"key: {key}")
+                yield Hit(score, matcher.highlight(label), getattr(self.app, f"action_{action}"), help=f"key: {KEY_LABEL.get(key, key)}")
 
 
 class LiveryApp(App):
@@ -284,11 +420,25 @@ class LiveryApp(App):
     .menuhead { color: $accent; text-style: bold; margin: 0 0 1 1; }
     .menulist { height: auto; background: $panel; border: none; }
     .menulist:focus { background: $surface; }
+    ConsoleScreen { align: center middle; }
+    #conbox { width: 96%; height: 92%; border: round $accent; background: $panel; padding: 0 1; }
+    #conbox { border-title-color: $accent; border-title-style: bold; }
+    .conhead { color: $accent; text-style: bold; margin: 1 0 0 0; }
+    #conboard { height: 2fr; background: $surface; }
+    #conlisten { height: 1fr; background: $surface; }
+    HelpScreen { align: center middle; }
+    #helpbox { width: 104; max-width: 100%; }
     """
     BINDINGS = [Binding("m", "menu", "menu")] + [
         Binding(key, action, SHORT.get(action, label[:22]), show=action in EVERYDAY)
         for action, key, label in ACTIONS if key != "enter"
     ] + [Binding("enter", "apply", "apply")]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.history: list[str] = []
+        self.console_screen: ConsoleScreen | None = None
+        self._listener = "free"
 
     def compose(self) -> ComposeResult:
         yield Static(id="top")
@@ -321,6 +471,20 @@ class LiveryApp(App):
         self.query_one("#keys", DataTable).focus()
         self.set_interval(1.0, self.follow_current)
         self.set_interval(5.0, self.refresh_status)
+        try:
+            n = len(self.packs()["packs"])
+        except Exception:
+            n = -1
+        if n == 0:
+            self.log_line("No packs yet. Press i to make one from a picture, a for a Wallpaper Engine "
+                          "wallpaper. ? explains everything.")
+        else:
+            self.log_line("? help · m menu · l console (full output) · Enter switches the selected pack")
+        if self._listener == "free":
+            self.log_line("error: the listener is not running — hotkeys are off and pictures won't change. Press L.")
+        elif self._listener == "other":
+            self.log_line(f"error: port {livery.LIVERY_PORT} answers, but not as a livery listener (another "
+                          f"program, or an older livery). Press L to fix it.")
 
     # ─── data ─────────────────────────────────────────────────────────────
 
@@ -492,7 +656,14 @@ class LiveryApp(App):
         except Exception:
             return
         t = Text()
-        dot(t, listener_running(), "listener", f":{livery.LIVERY_PORT}" if listener_running() else "not running: livery listen")
+        state = listener_state()
+        self._listener = state
+        dot(t, state == "livery", "listener", {
+            "livery": f":{livery.LIVERY_PORT}",
+            "free": "NOT RUNNING: hotkeys off, pictures won't change. Press L",
+            "other": f"port {livery.LIVERY_PORT} is used by another program. Press L to pick a free one"}[state])
+        if data.get("mute"):
+            dot(t, True, "muted", "wallpaper sound off (M)")
         leds = data.get("leds", [])
         if "openrgb" in leds:
             dot(t, port_open(6742), "OpenRGB", ":6742")
@@ -513,8 +684,40 @@ class LiveryApp(App):
         self.query_one("#state", Static).update(t)
 
     def log_line(self, text: str) -> None:
-        if text:
-            self.query_one("#log", RichLog).write(text)
+        """The log at the bottom shows each message's first lines; the console (l) and
+        state/board.log keep everything, tracebacks included."""
+        if not text:
+            return
+        _to_file(text)
+        self.history.append(text)
+        del self.history[:-2000]
+        lines = text.splitlines()
+        if any(l.startswith("Traceback") for l in lines):
+            cut = next(i for i, l in enumerate(lines) if l.startswith("Traceback"))
+            lines = lines[:cut] + ["  (details: press l for the console)"]
+        log = self.query_one("#log", RichLog)
+        for line in lines:
+            log.write(Text(line, style=line_style(line)))
+        if self.console_screen is not None:
+            self.console_screen.add(text)
+
+    def report(self, where: str, e: BaseException) -> None:
+        import traceback
+        self.log_line(f"error in {where}: {type(e).__name__}: {e}\n" +
+                      "".join(traceback.format_exception(type(e), e, e.__traceback__)))
+
+    def push_screen(self, screen, callback=None, *args, **kwargs):
+        """Every dialog's answer runs guarded: a bug in one action lands in the log, it never
+        takes the board down."""
+        if callback is not None:
+            inner = callback
+
+            def callback(value, _inner=inner):
+                try:
+                    return _inner(value)
+                except Exception as e:
+                    self.report(getattr(screen, "question", type(screen).__name__), e)
+        return super().push_screen(screen, callback, *args, **kwargs)
 
     def on_data_table_row_highlighted(self, _event) -> None:
         self.show_detail()
@@ -535,8 +738,59 @@ class LiveryApp(App):
 
     def action_apply(self) -> None:
         name = self.selected_pack()
-        if name:
-            self.run_job(f"apply {name}", livery.apply, name)
+        if not name:
+            self.log_line("pick a pack first (arrows), then Enter")
+            return
+        state = listener_state()
+        data = self.packs()
+        p = data["packs"][name]
+        page = livery.engine_of(data) != "windows" and p.get("engine") != "windows" and livery.page_media(p)
+        if page and state == "other":
+            self.log_line(f"error: port {livery.LIVERY_PORT} is used by another program, so the wallpaper page "
+                          f"can't get the picture. Press L: it picks a free port and restarts the listener.")
+        elif page and state == "free":
+            self.log_line("warning: the listener is not running — the wallpaper page gets its picture from it. "
+                          "Press L to start it, then apply again.")
+        self.run_job(f"apply {name}", livery.apply, name)
+
+    def action_mute(self) -> None:
+        on = not self.packs().get("mute")
+        self.run_job(f"mute {'on' if on else 'off'}", livery.cmd_mute, ["on" if on else "off"])
+
+    def action_listener(self) -> None:
+        def go():
+            import sys
+            import time
+            pids = livery.listener_pids()  # an older listener may hold the port (it has no /ping)
+            for pid in pids:
+                livery.subprocess.run(["taskkill", "/pid", str(pid), "/t", "/f"], capture_output=True,
+                                      creationflags=0x08000000)
+            if pids:
+                print(f"stopped {len(pids)} running listener(s)")
+                time.sleep(1.0)
+            if livery.port_owner(livery.LIVERY_PORT) == "other":
+                livery.cmd_port(["auto"])
+                from liverylib import config
+                port = config._port()
+                for mod in list(sys.modules.values()):  # every `from .config import *` copy
+                    if getattr(mod, "LIVERY_PORT", None) is not None and getattr(mod, "__name__", "").startswith(
+                            ("liverylib", "livery", "integrations")):
+                        mod.LIVERY_PORT = port
+                print(f"new port {port}; Wallpaper Engine reloads the page on the next switch")
+            print(livery.start_listener())
+            for _ in range(20):
+                time.sleep(0.5)
+                if livery.port_owner(livery.LIVERY_PORT) == "livery":
+                    print(f"listener answers on port {livery.LIVERY_PORT}")
+                    return
+            print(f"error: the listener did not come up — its log: {livery.STATE / 'listen.log'} (press l)")
+        self.run_job("listener", go)
+
+    def action_console(self) -> None:
+        self.push_screen(ConsoleScreen(self.history))
+
+    def action_help(self) -> None:
+        self.push_screen(HelpScreen())
 
     def action_refresh(self) -> None:
         self.refresh_all()
@@ -551,7 +805,30 @@ class LiveryApp(App):
             if v:
                 self.log_line(run_captured(livery.set_key, name, v))
                 self.refresh_all()
-        self.push_screen(Prompt(f"Hotkey for {name} ({slots}, or 'none' = stash):", "F16"), done)
+        self.push_screen(Prompt(f"Hotkey for {name} ({slots}, or 'none' = stash):", livery.hotkeys(self.packs())[0]), done)
+
+    def ask_name(self, suggest: str, then) -> None:
+        """A pack name: letters, digits, - and _; one that isn't taken. Asks again on a bad one."""
+        clean = "".join(c for c in suggest.lower() if c.isalnum() or c in "-_")[:20]
+
+        def got(n):
+            if not n:
+                return
+            n = n.strip()
+            if not n or any(not (c.isalnum() or c in "-_") for c in n):
+                self.log_line(f"error: pack names use letters, digits, - and _ only (not {n!r})")
+                return
+            if n in self.packs()["packs"]:
+                self.log_line(f"error: there already is a pack called {n} — pick another name")
+                return
+            then(n)
+        self.push_screen(Prompt("Pack name (letters, digits, - and _):", clean or "rain", clean, default=clean or None), got)
+
+    def free_slots_hint(self) -> str:
+        data = self.packs()
+        used = {livery.canonical(p["key"]) for p in data["packs"].values() if p.get("key")}
+        free = [k for k in livery.hotkeys(data) if k not in used]
+        return ("free: " + ", ".join(free[:4])) if free else "all slots taken — the pack there goes to the stash"
 
     def free_key_hint(self) -> str:
         name = self.selected() or ""
@@ -561,12 +838,19 @@ class LiveryApp(App):
         key = self.free_key_hint()
 
         def got_id(item):
-            if item is not None:
-                self.push_screen(Prompt("Pack name:", "city"), lambda n: n and got_name(n, item))
+            if item is None:
+                return
+            item = item.strip().strip('"')
+            if "id=" in item:  # a pasted Workshop link
+                item = item.split("id=", 1)[1].split("&", 1)[0]
+            if item and not item.isdigit() and not livery.Path(item).is_dir():
+                self.log_line(f"error: {item!r} is not a Workshop id (the number in the wallpaper's Steam link)")
+                return
+            self.ask_name("", lambda n: got_name(n, item))
 
         def got_name(name, item):
-            self.push_screen(Prompt("Hotkey (empty = stash):", "F16", key),
-                             lambda k: self.run_job(f"add {name}", livery.add, name, k, item or None))
+            self.push_screen(Prompt(f"Hotkey ({self.free_slots_hint()}; empty = stash):", key or "", key, default="none"),
+                             lambda k: k is not None and self.run_job(f"add {name}", livery.add, name, k, item or None))
 
         self.push_screen(Prompt("Workshop id (empty = whatever is on the main monitor now):", "3401768495"),
                          lambda v: got_id(v or ""))
@@ -575,13 +859,26 @@ class LiveryApp(App):
         key = self.free_key_hint()
 
         def got_path(path):
-            if path:
-                path = path.strip('"')
-                self.push_screen(Prompt("Pack name:", "rain"), lambda n: n and got_name(n, path))
+            if not path:
+                return
+            path = path.strip().strip('"').strip("'")
+            f = livery.Path(path)
+            if not f.is_file():
+                self.log_line(f"error: no such file: {path}  (in Explorer: right-click the file, Copy as path)")
+                return
+            if f.suffix.lower() not in livery.IMAGE_EXTS + livery.VIDEO_EXTS:
+                self.log_line(f"error: {f.name} is not a picture or video "
+                              f"({', '.join(livery.IMAGE_EXTS + livery.VIDEO_EXTS)})")
+                return
+            if f.suffix.lower() in livery.VIDEO_EXTS and not livery.ffmpeg_ok():
+                self.log_line("error: videos need ffmpeg — run install.ps1 -Ffmpeg, then open the board again")
+                return
+            self.ask_name(f.stem, lambda n: got_name(n, path))
 
         def got_name(name, path):
-            self.push_screen(Prompt("Hotkey (empty = stash):", "F16", key),
-                             lambda k: self.run_job(f"add {name}", livery.add_media, name, livery.Path(path), k))
+            self.push_screen(Prompt(f"Hotkey ({self.free_slots_hint()}; empty = stash):", key or "", key, default="none"),
+                             lambda k: k is not None and self.run_job(f"add {name}", livery.add_media, name,
+                                                                      livery.Path(path), k))
 
         self.push_screen(Prompt("Path to the image or video (PNG/JPG/MP4/WEBM):", r"C:\Users\me\Downloads\wallpaper.png"), got_path)
 
@@ -780,6 +1077,25 @@ class LiveryApp(App):
                 self.log_line("not deleted (name didn't match)")
         self.push_screen(Prompt(f"Delete {name} FOR GOOD? Type its name to confirm "
                                 f"(to stash it instead: k → none):"), done)
+
+
+def _guarded(name: str, fn):
+    import functools
+
+    @functools.wraps(fn)
+    def run(self, *a, **kw):
+        try:
+            return fn(self, *a, **kw)
+        except Exception as e:  # a bug in one action or one redraw never closes the board
+            self.report(name, e)
+    return run
+
+
+for _name, _fn in list(vars(LiveryApp).items()):
+    if callable(_fn) and (_name.startswith("action_") or _name in (
+            "refresh_all", "show_detail", "refresh_status", "follow_current", "on_data_table_row_highlighted",
+            "on_data_table_row_selected", "on_resize", "quick")):
+        setattr(LiveryApp, _name, _guarded(_name, _fn))
 
 
 def main() -> None:

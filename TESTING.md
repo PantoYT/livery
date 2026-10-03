@@ -33,7 +33,9 @@ The installer installs Python if missing, then asks:
 
 Open a **new** terminal and run `livery` to open the board.
 
+- **`?`** — how it works.
 - **`m`** — menu with all functions.
+- **`l`** — console: full output of everything, errors included, and the listener's log.
 - **`i`** — new pack from an image. Create 2–3 from different images.
 - **`a`** — new pack from a Wallpaper Engine wallpaper (Workshop ID, or Enter = current
   wallpaper).
@@ -67,10 +69,18 @@ default colors.
 
 Expected: on pack switch, RAM, motherboard and fans take the palette's accent color.
 
+## When something doesn't work
+
+- The status panel on the left says whether the **listener** runs. Not running, or "port
+  used by another program": press **`L`**.
+- **`l`** shows what actually happened. Copy errors from there.
+- Wallpaper sound: **`M`** (or `livery mute on`).
+
 ## 5. Report
 
 - Every point where you **stopped or guessed**.
-- **Full text** of every error (screenshot or copied text, complete).
+- **Full text** of every error (screenshot or copied text, complete), and the files
+  `state\board.log` and `state\listen.log` from `%APPDATA%\livery`.
 - What looked **good** / **bad** (flicker, wrong colors, slow transitions).
 - Setup: number of monitors, keyboard, Wallpaper Engine yes/no.
 

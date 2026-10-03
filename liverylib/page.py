@@ -138,20 +138,47 @@ _token: list[str] = []  # the listener's token for this run, once known
 
 def page_version() -> str:
     import hashlib
-    return hashlib.sha1(PAGE.encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha1(f"{PAGE}|{LIVERY_PORT}".encode("utf-8")).hexdigest()[:12]
 
 def page_html(screen: str = "main") -> str:
     return (PAGE.replace("%PORT%", str(LIVERY_PORT)).replace("%SCREEN%", screen)
             .replace("%PAGEV%", page_version()))
 
-def _write_in_place(path: Path, text: str) -> None:
+RELOAD = STATE / "reload.json"  # pages rewritten (a new port, say) that WE must reload once
+
+
+def mark_rewritten(page: Path) -> None:
+    try:
+        todo = json.loads(RELOAD.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        todo = []
+    key = os.path.normcase(str(page))
+    if key not in todo:
+        STATE.mkdir(parents=True, exist_ok=True)
+        save_json(RELOAD, todo + [key])
+
+
+def take_rewritten(page: str) -> bool:
+    """True once for a page that changed since WE last loaded it (any livery process)."""
+    try:
+        todo = json.loads(RELOAD.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    key = os.path.normcase(page)
+    if key not in todo:
+        return False
+    save_json(RELOAD, [t for t in todo if t != key])
+    return True
+
+def _write_in_place(path: Path, text: str) -> bool:
     with open(path, "a+", encoding="utf-8", newline="\n") as f:
         f.seek(0)
         if f.read() == text:
-            return
+            return False
         f.seek(0)
         f.truncate()
         f.write(text)
+    return True
 
 def current_token(known: list[str]) -> str | None:
     """This run's token: known in the listener; a command-line run reads it from a copy of
@@ -173,7 +200,8 @@ def install_page(folder: Path, screen: str = "main") -> Path:
     current token next to it. Remembered, so a new token reaches every copy."""
     folder.mkdir(parents=True, exist_ok=True)
     page = folder / "index.html"
-    _write_in_place(page, page_html(screen))
+    if _write_in_place(page, page_html(screen)):
+        mark_rewritten(page)
     try:
         known = json.loads(PAGES_STATE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -418,6 +446,9 @@ def serve_media(port: int = LIVERY_PORT, token: str | None = None):
 
         def do_GET(self):
             path = self.path.split("?")[0]
+            if path == "/ping":  # "is this port a livery listener?" — setup and the board ask
+                self._send(200, b"livery", "text/plain")
+                return
             if path.startswith("/web/") and (self.headers.get("Host") or "").split(":")[0] in ("127.0.0.1", "localhost"):
                 self._web(path)
                 return

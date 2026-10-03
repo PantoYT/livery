@@ -341,6 +341,7 @@ def show_lively(screen: str, scr: dict, kind: str, path: str, data: dict, dry_ru
     if exe is None:
         return "Lively.exe not found — set \"lively_exe\" in packs.json"
     subprocess.run(cmd, check=False, timeout=30, creationflags=CREATE_NO_WINDOW)
+    keep_muted()
     lv = st.get("lively") if isinstance(st.get("lively"), dict) else {}
     lv[screen] = target
     save_json(HOST_STATE, {**st, "lively": lv})
@@ -372,8 +373,9 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
     else:
         wall = path
     exe = we_exe()
+    reload_page = not dry_run and take_rewritten(wall)  # the page changed (a new port): WE must reload it
     try:
-        if same_path(we_current(exe.parent / "config.json").get(scr["we"], ""), wall):
+        if same_path(we_current(exe.parent / "config.json").get(scr["we"], ""), wall) and not reload_page:
             return "no WE reload"
     except (OSError, ValueError, RuntimeError, KeyError):
         pass  # can't read it — set it blindly
@@ -386,6 +388,7 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
     if glass is None:  # no glass: the Windows wallpaper underneath hides WE's loading instead
         note = cover(pack, entry, scr["n"])
         subprocess.run(cmd, check=False, timeout=30)
+        keep_muted()
         return f"WE reload ({note})"
     forget_shown(screen)  # an old "shown" of the same pack would lift the glass before WE reloads
     if kind not in ("image", "video", "web"):
@@ -398,6 +401,7 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
         except Exception:
             pass
     subprocess.run(cmd, check=False, timeout=30)
+    keep_muted()
     waited = settle(screen, kind, glass)
     try:
         data = load_packs()
@@ -406,6 +410,33 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
     glass.fade(transition_of(pack, data)["ms"] if kind in ("image", "video", "web") else
                int(data.get("glass_fade_ms", 500)))
     return f"WE reload under glass ({waited})"
+
+
+def set_mute(data: dict, on: bool) -> str:
+    """Wallpaper sound off/on in the engine: WE `-control mute|unmute` (all its wallpapers),
+    Lively `app --volume 0|100`. livery's own page always plays videos muted."""
+    notes = []
+    used = {engine_of(data)} | {p.get("engine") for p in data.get("packs", {}).values() if p.get("engine")}
+    exe = we_exe()  # only engines livery uses: a -control call would start one that isn't running
+    if "we" in used and exe.exists():
+        subprocess.run([str(exe), "-control", "mute" if on else "unmute"], check=False, timeout=30)
+        notes.append("WE " + ("muted" if on else "unmuted"))
+    lv = lively_exe(data) if "lively" in used else None
+    if lv is not None:
+        subprocess.run([str(lv), "app", "--volume", "0" if on else "100"], check=False, timeout=30,
+                       creationflags=CREATE_NO_WINDOW)
+        notes.append("Lively " + ("muted" if on else "volume 100"))
+    return ", ".join(notes) or "no Wallpaper Engine or Lively found"
+
+
+def keep_muted() -> None:
+    """After an engine reload: "mute": true in packs.json keeps wallpapers silent."""
+    try:
+        data = load_packs()
+        if data.get("mute"):
+            set_mute(data, True)
+    except Exception:
+        pass
 
 
 def open_glass(display: int):

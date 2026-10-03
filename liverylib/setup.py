@@ -44,7 +44,7 @@ def ask_path(question: str, must_end: str) -> str | None:
 
 
 def setup(args: list[str]) -> None:
-    from .screens import displays
+    from .screens import describe, displays, identify, positions
     from .switch import lively_exe, lively_data_dir
     HOME.mkdir(parents=True, exist_ok=True)
     try:
@@ -56,12 +56,24 @@ def setup(args: list[str]) -> None:
 
     # 1. screens
     present = displays()
-    print("\nMonitors:")
+    pos = positions(present)
+    print("\nMonitors (the same numbers as Windows' display settings):")
     for d in present:
-        print(f"  {d['n']}: {d['w']}×{d['h']}{'  (Windows main display)' if d['primary'] else ''}")
+        print("  " + describe(d, pos[d["n"]]))
     biggest = max(present, key=lambda d: d["w"] * d["h"])["n"] if present else 1
-    main = ask("Which one shows your wallpaper packs?", str(biggest))
-    main_n = int(main) if main.isdigit() else biggest
+    main_n = biggest
+    if len(present) > 1:
+        if sys.stdin and sys.stdin.isatty():
+            print("  showing each monitor's number on the screen for 4 seconds...")
+            identify(present)
+        numbers = [d["n"] for d in present]
+        while True:
+            main = ask(f"Which monitor shows your wallpaper packs? ({', '.join(map(str, numbers))})", str(biggest))
+            if main.isdigit() and int(main) in numbers:
+                main_n = int(main)
+                break
+            print(f"  type one of: {', '.join(map(str, numbers))}")
+    print(f"  wallpapers go to monitor {main_n}")
     data.setdefault("screens", {})["main"] = main_n
     data["monitor"] = f"Monitor{main_n - 1}"  # Wallpaper Engine's name for it
 
@@ -90,7 +102,17 @@ def setup(args: list[str]) -> None:
         if p:
             data["we_exe"] = p
 
-    # 3. hotkeys
+    # 3. the listener's local port (the wallpaper page asks it what to show)
+    want_port = data.get("port") or DEFAULT_PORT
+    owner = port_owner(want_port)
+    if owner == "other":
+        new = free_port(want_port + 1)
+        print(f"\nPort {want_port} is used by another program — livery will use {new} instead")
+        data["port"] = new
+    elif owner == "livery":
+        print(f"\nPort {want_port}: the livery listener is running — restart it after setup: livery restart")
+
+    # 4. hotkeys
     now = "fkeys" if (data.get("hotkeys") or [""])[0] == "F13" else "ctrl-alt"
     print("\nHotkeys: ctrl-alt = Ctrl+Alt+1…9 (any keyboard) · fkeys = F13–F24 (macro keys) · ctrl-alt-numpad")
     preset_name = ask("Hotkey preset", now)
@@ -101,7 +123,7 @@ def setup(args: list[str]) -> None:
             if p.get("key") and canonical(p["key"]) not in data["hotkeys"]:
                 p["key"] = None
 
-    # 4. termwall (optional): the live system-stats wallpaper that follows the palette
+    # 5. termwall (optional): the live system-stats wallpaper that follows the palette
     tw = termwall_dir()
     if (tw / "termwall_api.py").exists():
         print(f"\ntermwall: found in {tw} — it follows the palette")
@@ -111,7 +133,7 @@ def setup(args: list[str]) -> None:
         if p:
             data["termwall"] = str(Path(p).parent)
 
-    # 5. RGB through OpenRGB (its SDK server on 127.0.0.1:6742)
+    # 6. RGB through OpenRGB (its SDK server on 127.0.0.1:6742)
     import socket
     try:
         socket.create_connection(("127.0.0.1", 6742), timeout=0.5).close()
@@ -127,10 +149,17 @@ def setup(args: list[str]) -> None:
     elif want.startswith("n") and "openrgb" in leds:
         leds.remove("openrgb")
 
+    if engine in ("we", "lively"):
+        m = ask("\nMute wallpaper sound? (y/n)", "y" if data.get("mute") else "n").lower()
+        data["mute"] = m.startswith("y")
+
     save_json(PACKS, validate(data))
     print(f"\nsaved {PACKS}")
+    if data.get("mute"):
+        from .switch import set_mute
+        print("  " + set_mute(data, True))
 
-    # 6. first pack
+    # 7. first pack
     if not data["packs"]:
         pic = ask("\nA picture for your first pack (paste a path, Enter = later)")
         if pic and Path(pic).is_file():
@@ -140,9 +169,11 @@ def setup(args: list[str]) -> None:
         elif pic:
             print(f"  not a file: {pic} — later: livery image NAME FILE {data['hotkeys'][0]}")
 
-    # 7. what's next
+    # 8. what's next
     print("\nNext:")
     if not shutil.which("ffmpeg"):
         print("  · videos and baking need ffmpeg — install.ps1 -Ffmpeg gets it (optional)")
+    print("  · livery             the board: add pictures and Workshop wallpapers, switch, colors"
+          " (press ? there for help)")
     print("  · livery listen      the hotkeys (install.ps1 sets it to start at logon)")
-    print("  · livery             the board: add pictures, Workshop wallpapers, colors")
+    print("  · livery mute on     silence Wallpaper Engine / Lively wallpapers")

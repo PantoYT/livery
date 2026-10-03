@@ -273,6 +273,40 @@ def set_transition(name: str, style: str, ms: int | None = None) -> None:
     print(f"{name}: {style}" + (f" {ms} ms" if ms is not None else ""))
 
 
+def cmd_mute(args: list[str]) -> None:
+    """livery mute [on|off] — wallpaper sound. On: kept muted after every engine reload."""
+    data = load_packs()
+    if not args:
+        print(f"mute: {'on' if data.get('mute') else 'off'}   (livery mute on|off)")
+        return
+    if args[0] not in ("on", "off"):
+        sys.exit("livery mute on|off")
+    on = args[0] == "on"
+    data["mute"] = on
+    save_json(PACKS, validate(data))
+    print(f"mute {args[0]}: {set_mute(data, on)}")
+
+
+def cmd_port(args: list[str]) -> None:
+    """livery port [N|auto] — the listener's local port (the wallpaper page talks to it)."""
+    data = load_packs()
+    if not args:
+        owner = port_owner(LIVERY_PORT)
+        print(f"port {LIVERY_PORT}: " + {"livery": "the livery listener answers",
+                                        "free": "free — the listener is not running",
+                                        "other": "TAKEN BY ANOTHER PROGRAM — run `livery port auto`"}[owner])
+        return
+    if args[0] == "auto":
+        port = LIVERY_PORT if port_owner(LIVERY_PORT) in ("livery", "free") else free_port(DEFAULT_PORT)
+    elif args[0].isdigit():
+        port = int(args[0])
+    else:
+        sys.exit("livery port N|auto")
+    data["port"] = port
+    save_json(PACKS, validate(data))
+    print(f"port {port} saved — restart the listener (log off and on, or: livery restart)")
+
+
 def cmd_engine(args: list[str]) -> None:
     """livery engine [we|lively|windows] — who shows the wallpapers."""
     data = load_packs()

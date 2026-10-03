@@ -117,8 +117,26 @@ def is_hex(v) -> bool:
     return (isinstance(v, str) and len(v) == 7 and v[0] == "#"
             and all(c in "0123456789abcdefABCDEF" for c in v[1:]))
 
+def read_json(path: Path):
+    """json.loads of a file, with an error a person can act on. A read that lands while
+    another livery process is rewriting the file is retried a few times first."""
+    import time
+    for attempt in range(5):
+        text = path.read_text(encoding="utf-8")
+        try:
+            return json.loads(text)
+        except ValueError as e:
+            if attempt < 4:
+                time.sleep(0.05)
+                continue
+            line = text.splitlines()[e.lineno - 1] if 0 < getattr(e, "lineno", 0) <= len(text.splitlines()) else ""
+            bak = path.with_suffix(path.suffix + ".bak")
+            hint = f" — the last good copy is {bak.name}" if bak.exists() else ""
+            raise ValueError(f"{path.name} is not valid JSON, line {e.lineno} column {e.colno}: {e.msg}"
+                             f"{chr(10)}    {line.strip()[:120]}{hint}") from None
+
 def load_packs(path: Path = PACKS) -> dict:
-    return validate(json.loads(path.read_text(encoding="utf-8")))
+    return validate(read_json(path))
 
 def validate(data: dict) -> dict:
     if not str(data.get("monitor", "")).startswith("Monitor"):
@@ -151,6 +169,9 @@ def validate(data: dict) -> dict:
             keys.append(canonical(p["key"]))
     if len(keys) != len(set(keys)):
         raise ValueError("two packs share a hotkey")
+    port = data.get("port")
+    if port is not None and not (isinstance(port, int) and 1024 <= port <= 65535):
+        raise ValueError('packs.json: "port" is a number 1024–65535')
     if data.get("engine", data.get("host", "we")) not in ENGINES:
         raise ValueError(f'packs.json: "engine" is one of {", ".join(ENGINES)}')
     return data
@@ -164,11 +185,26 @@ def engine_of(data: dict) -> str:
     return data.get("engine") or data.get("host") or "we"
 
 def save_json(path: Path, data) -> None:
+    import time
     text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    if path.name == "packs.json" and path.exists():
+        try:  # the previous good version, for when an edit by hand goes wrong
+            old = path.read_text(encoding="utf-8")
+            json.loads(old)
+            path.with_suffix(".json.bak").write_text(old, encoding="utf-8")
+        except (OSError, ValueError):
+            pass
     tmp = path.with_suffix(path.suffix + ".tmp")
     try:  # tmp + replace: a crash never leaves half a file
         tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
+        for attempt in range(10):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:  # another livery process has it open this instant
+                if attempt == 9:
+                    raise
+                time.sleep(0.05)
     except OSError:
         # Some Windows Home installs carry a broken EFS flag on AppData: creating or renaming
         # files there fails, while writing an existing file in place works.
@@ -294,7 +330,48 @@ def we_command(exe: Path, monitor: str, wallpaper: str) -> list[str]:
 # Before any WE reload the Windows wallpaper underneath is set to the pack's image, its
 # poster (a frame of the scene) or its background color — WE shows the desktop while loading.
 
-LIVERY_PORT = 9003
+DEFAULT_PORT = 9003
+
+def _port() -> int:
+    """The listener's local port: $LIVERY_PORT, else "port" in packs.json, else 9003.
+    `livery setup` picks another one when 9003 belongs to some other program (Xdebug
+    uses 9003 by default)."""
+    try:
+        if os.environ.get("LIVERY_PORT"):
+            return int(os.environ["LIVERY_PORT"])
+        return int(json.loads(PACKS.read_text(encoding="utf-8")).get("port") or DEFAULT_PORT)
+    except (OSError, ValueError, TypeError):
+        return DEFAULT_PORT
+
+LIVERY_PORT = _port()
+
+def port_owner(port: int) -> str:
+    """"livery" (a livery listener answers), "other" (something else holds it) or "free"."""
+    import socket
+    import urllib.request
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=0.3).close()
+    except OSError:
+        return "free"
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/ping", timeout=1) as r:
+            return "livery" if r.read(16) == b"livery" else "other"
+    except Exception:
+        return "other"
+
+def free_port(start: int = DEFAULT_PORT) -> int:
+    """The first port from `start` that nothing listens on and that can be bound."""
+    import socket
+    for port in range(start, start + 200):
+        if port_owner(port) != "free":
+            continue
+        try:
+            with socket.socket() as s:
+                s.bind(("127.0.0.1", port))
+            return port
+        except OSError:
+            continue
+    raise RuntimeError(f"no free port in {start}–{start + 199}")
 
 CURRENT = STATE / "current.json"
 

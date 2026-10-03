@@ -46,7 +46,10 @@ is there, else %APPDATA%/livery. Start from packs.example.json.
     livery hotkeys [PRESET [N]]         show slots / N slots from a preset: ctrl-alt, ctrl-alt-numpad, fkeys
     livery hotkeys set N COMBO          set slot N to any combo, e.g. ctrl+shift+f1 (count+1 adds one)
     livery hotkeys add COMBO | remove N as many slots as you like; a removed slot's pack goes to the stash
-    livery listen                       hotkey listener (autostart: livery-listen.vbs)
+    livery mute [on|off]                wallpaper sound (Wallpaper Engine / Lively); on = stays muted
+    livery port [N|auto]                the listener's local port (default 9003); auto = a free one
+    livery listen                       hotkey listener (install.ps1 starts it at logon)
+    livery restart                      stop every running listener and start one
     livery selftest
 
 Taking a hotkey that another pack uses does not delete that pack — it goes to the stash.
@@ -458,9 +461,38 @@ def selftest() -> int:
                   "web: nothing outside the wallpaper's folder")
             check(code("/web/main/old%3A0/index.html") == 404 and code("/web/side/w%3A1/index.html") == 404,
                   "web: only the version and screen shown now")
+            port = httpd.server_address[1]
+            check(port_owner(port) == "livery", "port check: a livery listener answers /ping")
+            check(free_port(port) != port, "free_port skips a port in use")
         finally:
             httpd.shutdown()
             config.CURRENT = saved
+        import socket
+        other = socket.socket()
+        other.bind(("127.0.0.1", 0))
+        other.listen(1)
+        try:  # something that accepts and says nothing a listener would say
+            check(port_owner(other.getsockname()[1]) == "other", "port check: another program is told apart")
+        finally:
+            other.close()
+
+        bad = td / "bad.json"
+        bad.write_text('{"a": 1,\n  "b": }\n', encoding="utf-8")
+        try:
+            read_json(bad)
+            check(False, "broken JSON reported")
+        except ValueError as e:
+            check("line 2" in str(e) and '"b": }' in str(e), "broken JSON: line number and the line itself")
+        good = td / "packs.json"
+        save_json(good, {"v": 1})
+        save_json(good, {"v": 2})
+        check(json.loads((td / "packs.json.bak").read_text(encoding="utf-8")) == {"v": 1},
+              "packs.json keeps the previous version as packs.json.bak")
+
+    from liverylib.screens import positions
+    two = [{"n": 1, "rect": (2560, 0, 4480, 1080)}, {"n": 2, "rect": (0, 0, 2560, 1440)}]
+    check(positions(two) == {1: "right", 2: "left"}, "monitor positions from the layout")
+    check(positions(two[:1]) == {1: "only"}, "one monitor")
     print(f"selftest: {ok}/{ok + fail} OK")
     return 0 if fail == 0 else 1
 
@@ -534,6 +566,12 @@ def main(argv: list[str]) -> int:
         cmd_poster(rest[0])
     elif cmd == "listen":
         listen()
+    elif cmd == "restart":
+        cmd_restart(rest)
+    elif cmd == "mute":
+        cmd_mute(rest)
+    elif cmd == "port":
+        cmd_port(rest)
     elif cmd == "selftest":
         return selftest()
     else:

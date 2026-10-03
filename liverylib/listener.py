@@ -27,7 +27,7 @@ def listen() -> None:
     import threading
     import time
     from ctypes import wintypes
-    if sys.stdout is None:  # pythonw has no console
+    if sys.stdout is None or not sys.stdout.isatty():  # pythonw / started hidden: log to a file
         STATE.mkdir(parents=True, exist_ok=True)
         sys.stdout = sys.stderr = open(STATE / "listen.log", "a", encoding="utf-8", buffering=1)
     print(f"--- start {datetime.datetime.now():%Y-%m-%d %H:%M:%S}")
@@ -74,7 +74,13 @@ def listen() -> None:
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         print(f"  images: http://127.0.0.1:{LIVERY_PORT}")
     except OSError as e:
-        print(f"  port {LIVERY_PORT} taken ({e}) — image packs won't switch without a WE reload")
+        owner = port_owner(LIVERY_PORT)
+        if owner == "livery":
+            print(f"  port {LIVERY_PORT}: another livery listener already runs — this one only does hotkeys")
+        else:
+            print(f"  ERROR: port {LIVERY_PORT} is used by another program ({e}). Image, video and web "
+                  f"packs will not show. Fix: run `livery setup` (it picks a free port) or set "
+                  f"\"port\" in {PACKS}")
 
     # At start, re-send the last pack's LEDs — RAM likes to fall back to rainbow after a reboot.
     def restore_leds():
@@ -105,6 +111,7 @@ def listen() -> None:
             pass
 
     threading.Thread(target=restore_leds, daemon=True).start()
+    threading.Thread(target=keep_muted, daemon=True).start()  # "mute": true survives a reboot
 
     # Posters: a WE pack without one gets it the first time its wallpaper has been on screen
     # for POSTER_SETTLE seconds with the main monitor uncovered. Only reads the screen.
@@ -136,6 +143,8 @@ def listen() -> None:
         while True:
             time.sleep(3)
             try:
+                if not config.CURRENT.exists():
+                    continue  # nothing applied yet (a fresh setup)
                 if time.time() - config.CURRENT.stat().st_mtime < POSTER_SETTLE:
                     continue  # current.json is rewritten on every switch (keys, CLI, board)
                 d = load_packs()
@@ -369,3 +378,64 @@ def listen() -> None:
             except Exception:
                 pass  # a half-written packs.json — try again next second
         time.sleep(0.02)
+
+
+# ─── starting and stopping the listener from the board / CLI ─────────────────
+
+TASK = "livery listener"  # install.ps1 registers it (starts at logon)
+NO_WINDOW = 0x08000000
+
+
+def listener_pids(port: int | None = None) -> list[int]:
+    """Running `livery.py listen` processes of THIS setup: the one serving our port, plus any
+    that serve no port at all (it lost the port to another program). A listener of another
+    LIVERY_HOME, on its own port, is left alone."""
+    port = LIVERY_PORT if port is None else port
+    # A launcher stub (py.exe / the Store's Python manager) serves no port itself: it counts
+    # as whatever its child listener is.
+    ps = (f"$own = @((Get-NetTCPConnection -State Listen -LocalPort {int(port)} -ErrorAction SilentlyContinue).OwningProcess); "
+          "$any = @((Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue).OwningProcess); "
+          "$l = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'python*' -and "
+          "$_.CommandLine -like '*livery.py*listen*' }); "
+          "function Mine($p) { if ($own -contains $p.ProcessId) { return $true }; "
+          "if ($any -contains $p.ProcessId) { return $false }; "
+          "$kids = @($l | Where-Object { $_.ParentProcessId -eq $p.ProcessId }); "
+          "if ($kids.Count) { return [bool](@($kids | Where-Object { Mine $_ }).Count) }; return $true }; "
+          "$l | Where-Object { Mine $_ } | ForEach-Object { $_.ProcessId }")
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                           timeout=30, creationflags=NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [int(x) for x in r.stdout.split() if x.isdigit() and int(x) != os.getpid()]
+
+
+def start_listener() -> str:
+    """The logon task when there is one (same settings as at logon), else pythonw directly."""
+    if "LIVERY_HOME" not in os.environ:  # the task knows only the default setup folder
+        r = subprocess.run(["schtasks", "/run", "/tn", TASK], capture_output=True, text=True,
+                           creationflags=NO_WINDOW)
+        if r.returncode == 0:
+            return f"listener started (task \"{TASK}\")"
+    exe = Path(sys.executable)
+    pyw = exe.with_name("pythonw.exe") if exe.with_name("pythonw.exe").exists() else exe
+    subprocess.Popen([str(pyw), str(config.HERE / "livery.py"), "listen"], cwd=str(config.HERE),
+                     creationflags=0x00000008 | 0x00000200 | NO_WINDOW)  # detached, own group
+    # no stdout redirect: pythonw then has none and listen() logs to state/listen.log
+    # (a redirect to NUL looks like a console — NUL is a character device, isatty() says yes)
+    return f"listener started ({pyw.name}); its log: {STATE / 'listen.log'}"
+
+
+def restart_listener() -> str:
+    """Stop every running listener, start one. Picks up a new port or hotkey code."""
+    import time
+    pids = listener_pids()
+    for pid in pids:
+        subprocess.run(["taskkill", "/pid", str(pid), "/t", "/f"], capture_output=True, creationflags=NO_WINDOW)
+    if pids:
+        time.sleep(0.5)  # let Windows release the hotkeys and the port
+    return (f"stopped {len(pids)} · " if pids else "") + start_listener()
+
+
+def cmd_restart(_args: list[str]) -> None:
+    print(restart_listener())

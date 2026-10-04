@@ -2,7 +2,8 @@
 
     livery version                  this version, the code folder, the settings folder
     livery update FILE.zip|FOLDER   update from a livery ZIP (or an unpacked one)
-    livery update                   update from the newest GitHub release (once the repo is public)
+    livery update                   a git clone: git pull; otherwise the newest GitHub release
+                                    (once the repo is public)
     livery update --check           only say whether there is something newer
 
 Only the code is replaced: packs.json, state/, plugins/ and media/ live in the settings folder
@@ -129,6 +130,30 @@ def cmd_update(args: list[str]) -> None:
             sys.exit(f"error: {e}")
         new = (files.get("VERSION") or b"0").decode("utf-8", "replace").strip()
         where = src.name
+    elif (HERE / ".git").exists():  # a git clone: pull, the same way as any other repo
+        import subprocess
+        if check:
+            subprocess.run(["git", "-C", str(HERE), "fetch", "-q"], check=False)
+            r = subprocess.run(["git", "-C", str(HERE), "rev-list", "--count", "HEAD..@{u}"],
+                               capture_output=True, text=True)
+            n = r.stdout.strip() or "?"
+            print(f"installed {have} (git clone), {n} new commit(s) upstream")
+            return
+        before = subprocess.run(["git", "-C", str(HERE), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
+        r = subprocess.run(["git", "-C", str(HERE), "pull", "--ff-only"], capture_output=True, text=True)
+        print((r.stdout + r.stderr).strip())
+        if r.returncode != 0:
+            sys.exit("error: git pull failed (local changes? see above) — nothing restarted")
+        after = subprocess.run(["git", "-C", str(HERE), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
+        if before != after:
+            print(f"livery {have} → {current_version()} (git), settings in {HOME} untouched")
+            try:
+                from .listener import listener_pids, restart_listener
+                if listener_pids():
+                    print("  " + restart_listener())
+            except Exception as e:
+                print(f"  restart the listener yourself (livery restart): {e}")
+        return
     else:
         found = latest_release()
         if found is None:

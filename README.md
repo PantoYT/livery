@@ -47,6 +47,10 @@ what it shows on each monitor, or what a monitor shows whenever a pack says noth
 **3 apps** (Discord, Spotify, browsers, lights), **4 settings**, **5 console** (full output
 and the listener's log). Each tab lists its keys at the bottom; `ctrl+p` searches them all.
 
+**Update**: `livery update C:\path\to\livery-X.Y.Z.zip` (or the board: settings tab →
+Version) replaces the code and keeps your packs; running `install.ps1` from a newer folder
+does the same and moves the autostart and `livery` command over to it.
+
 **Uninstall**: in the livery folder, `powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall`
 gives every app its own colors back, removes the autostart and the PATH entry, and keeps your
 packs (`-RemoveSettings` deletes them too).

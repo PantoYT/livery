@@ -58,6 +58,9 @@ is there, else %APPDATA%/livery. Start from packs.example.json.
     livery port [N|auto]                the listener's local port (default 9003); auto = a free one
     livery listen                       hotkey listener (install.ps1 starts it at logon)
     livery restart                      stop every running listener and start one
+    livery version                      this version and where code and settings live
+    livery update FILE.zip              update from a newer livery ZIP (settings stay); without a
+                                        file: the newest GitHub release, once the repo is public
     livery selftest
 
 Taking a hotkey that another pack uses does not delete that pack — it goes to the stash.
@@ -519,6 +522,28 @@ def selftest() -> int:
         else:
             os.environ["LIVERY_TERMWALL"] = saved_tw
 
+    from liverylib import update as upd
+    with tempfile.TemporaryDirectory() as td:
+        old, zp = Path(td) / "old", Path(td) / "new.zip"
+        (old / "liverylib").mkdir(parents=True)
+        (old / "livery.py").write_text("old", encoding="utf-8")
+        (old / "liverylib" / "gone.py").write_text("x", encoding="utf-8")
+        (old / "liverylib" / "same.py").write_text("same", encoding="utf-8")
+        (old / "packs.json").write_text("{}", encoding="utf-8")
+        import zipfile
+        with zipfile.ZipFile(zp, "w") as z:
+            z.writestr("livery/livery.py", "new")
+            z.writestr("livery/VERSION", "9.9.9\n")
+            z.writestr("livery/liverylib/same.py", "same")
+            z.writestr("livery/liverylib/added.py", "+")
+            z.writestr("livery/packs.json", '{"not": "mine"}')
+        files = upd.read_source(zp)
+        check(files["VERSION"].strip() == b"9.9.9" and "packs.json" not in files, "update: a ZIP read, settings skipped")
+        check(upd.install_files(files, old) == (1, 2, 1), "update: 1 changed, 2 added, 1 removed (unchanged left alone)")
+        check((old / "livery.py").read_text(encoding="utf-8") == "new" and (old / "packs.json").read_text(encoding="utf-8") == "{}"
+              and not (old / "liverylib" / "gone.py").exists(), "update: code replaced, packs.json kept")
+    check(upd.version_of("v0.10.1") > upd.version_of("0.9.9") and upd.version_of("x") == (0,), "update: versions compare as numbers")
+
     from liverylib.screens import positions
     two =[{"n": 1, "rect": (2560, 0, 4480, 1080)}, {"n": 2, "rect": (0, 0, 2560, 1440)}]
     check(positions(two) == {1: "right", 2: "left"}, "monitor positions from the layout")
@@ -550,7 +575,7 @@ def main(argv: list[str]) -> int:
         from liverylib.setup import setup
         setup(rest)
         return 0
-    if cmd != "selftest" and not PACKS.exists():
+    if cmd not in ("selftest", "version", "update") and not PACKS.exists():
         print(f"livery isn't set up yet (no {PACKS}) — run: livery setup")
         return 1
     if cmd == "list":
@@ -596,6 +621,12 @@ def main(argv: list[str]) -> int:
         cmd_poster(rest[0])
     elif cmd == "listen":
         listen()
+    elif cmd == "version":
+        from liverylib.update import cmd_version
+        cmd_version(rest)
+    elif cmd == "update":
+        from liverylib.update import cmd_update
+        cmd_update(rest)
     elif cmd == "restart":
         cmd_restart(rest)
     elif cmd == "termwall":

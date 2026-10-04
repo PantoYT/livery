@@ -31,6 +31,7 @@ from textual.widgets import (DataTable, Footer, Input, Label, OptionList, RichLo
 from textual.widgets.option_list import Option
 
 import livery
+from liverylib.update import cmd_update as livery_update
 
 SWATCH_KEYS = ("bg", "faint", "dim", "text", "secondary", "accent")
 FREE = "__free__"
@@ -1057,6 +1058,7 @@ class LiveryApp(App):
             ("listener", "Listener", {"livery": "running", "free": "NOT RUNNING", "other": "port taken"}[self._listener],
              "Enter starts / restarts it"),
             ("folder", "Your livery folder", str(livery.HOME), "packs.json, state/, logs"),
+            ("version", "Version", self.version_text(), "Enter: update from a newer livery ZIP"),
         ]
 
     def refresh_settings(self) -> None:
@@ -1099,6 +1101,10 @@ class LiveryApp(App):
                              lambda s: s and self.quick(livery.cmd_port, [s]))
         elif key == "listener":
             self.action_listener()
+        elif key == "version":
+            self.push_screen(Prompt("Path to the newer livery ZIP (Explorer: right-click, Copy as path):",
+                                    r"C:\Users\me\Downloads\livery-0.3.0.zip"),
+                             lambda s: s and self.run_job("update", livery_update, [s]))
         elif key == "folder":
             os.startfile(str(livery.HOME))  # Explorer
 
@@ -1483,6 +1489,10 @@ class LiveryApp(App):
             elif v and v.startswith("boot_"):
                 self.quick(livery.cmd_boot, [name if v == "boot_this" else v.split("_", 1)[1]])
         self.push_screen(Choice("Packs without a key press:", opts), picked)
+
+    def version_text(self) -> str:
+        from liverylib.update import current_version
+        return current_version()
 
     def common_look(self, tw) -> str:
         try:

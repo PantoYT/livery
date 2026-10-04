@@ -227,12 +227,32 @@ if ($LASTEXITCODE -ne 0) { Warn 'pip could not install textual - the board will 
 
 if ($Ffmpeg) { Install-Ffmpeg }
 
+# --- an older livery somewhere else: this folder takes over (an update keeps every pack) -----
+$cur = [Environment]::GetEnvironmentVariable('Path', 'User')
+if ($cur) {
+    $old = $cur -split ';' | Where-Object { $_ -and ($_.TrimEnd('\') -ne $code.TrimEnd('\')) -and (Test-Path (Join-Path $_ 'livery.py')) }
+    if ($old) {
+        [Environment]::SetEnvironmentVariable('Path', (($cur -split ';' | Where-Object { $_ -and ($old -notcontains $_) }) -join ';'), 'User')
+        Say "older livery left PATH: $($old -join ', ') (that folder can be deleted; your packs are elsewhere)"
+    }
+}
+Get-CimInstance Win32_Process -Filter "Name like 'python%'" |
+    Where-Object { $_.CommandLine -match 'livery\.py' -and $_.CommandLine -match 'listen' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+
 # --- `livery` on PATH ------------------------------------------------------------------------
 Add-UserPath $code
 Say 'the `livery` command works in new terminal windows'
 
-# --- settings --------------------------------------------------------------------------------
-& $py (Join-Path $code 'livery.py') setup
+# --- settings: the questions on a first install; an update keeps them unless you want them again
+$settings = (& $py -c "import sys; sys.path.insert(0, r'$code'); from liverylib.config import PACKS; print(PACKS)").Trim()
+$version = (Get-Content (Join-Path $code 'VERSION') -ErrorAction SilentlyContinue | Select-Object -First 1)
+if (Test-Path $settings) {
+    Say "livery $version - updating; your packs stay ($settings)"
+    if (Ask 'Ask the setup questions again (monitors, engine, hotkeys)?' $false) { & $py (Join-Path $code 'livery.py') setup }
+} else {
+    & $py (Join-Path $code 'livery.py') setup
+}
 
 # --- extras: each one is optional, Enter = no ------------------------------------------------
 $lv = Join-Path $code 'livery.py'

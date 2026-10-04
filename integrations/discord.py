@@ -94,3 +94,10 @@ def apply(theme: dict, data: dict) -> str:
 
 def off(data: dict) -> str:
     return discord_off()
+
+
+def status(data: dict) -> tuple[bool, str]:
+    """(ready, note) for the board: Vencord's settings folder is what livery writes into."""
+    if QUICKCSS.parent.is_dir():
+        return True, "Vencord found"
+    return False, "needs Vencord (vencord.dev) — install.ps1 -Vencord installs it"

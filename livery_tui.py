@@ -1,13 +1,13 @@
 """livery board — the packs in the terminal (Textual). `livery` with no arguments opens it.
 
-The board wears the current pack's palette, shows the wallpaper itself (half-block pixels),
-and every action is close: m opens the menu (three columns, arrows and Enter), ctrl+p searches
-all of them — type a few letters ("pal", "screen", "apps") and Enter. Everyday keys: enter apply · i new pack from a
-picture · k hotkey · p put on a screen · q quit.
+Five tabs, switched with the number keys: 1 packs (make, switch, hotkeys, colors),
+2 screens (the monitors and what each pack shows on each), 3 apps (Discord, Spotify,
+browsers, lights), 4 settings, 5 console (full output and the listener's log). Each tab shows
+its own keys in the footer; ctrl+p searches every action by name, ? explains it all.
 
 Everything goes through the same functions as the CLI (livery.py), so the board and the
 hotkeys can never disagree. Slow things (Wallpaper Engine, palettes, previews) run in worker
-threads; their output lands in the log at the bottom.
+threads; their output lands in the log at the bottom and in the console tab.
 """
 
 from __future__ import annotations
@@ -26,7 +26,9 @@ from textual.command import Hit, Hits, Provider
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.theme import Theme
-from textual.widgets import DataTable, Footer, Input, Label, RichLog, Static
+from textual.widgets import (DataTable, Footer, Input, Label, OptionList, RichLog, Static, TabbedContent,
+                             TabPane)
+from textual.widgets.option_list import Option
 
 import livery
 
@@ -37,6 +39,7 @@ THUMB_W, THUMB_H = 56, 32  # pixels before the layout is known; then the card wi
 KIND_LABELS = {"image": "img", "video": "vid", "baked": "bak", "scene": "we", "web": "web", "screens": "scr"}
 KIND_NAMES = {"image": "image", "video": "video", "baked": "baked WE scene (loop)", "scene": "Wallpaper Engine scene",
               "screens": "other screens only", "web": "web wallpaper"}
+TABS = ("packs", "screens", "apps", "settings", "console")
 
 
 def swatch(hex_color: str, width: int = 3) -> Text:
@@ -100,7 +103,7 @@ def run_captured(fn, *args) -> str:
             fn(*args)
     except SystemExit as e:
         if e.code not in (None, 0):
-            buf.write(f"error: {e.code}\n")
+            buf.write(f"error: {e.code}\n" if not str(e.code).startswith("error") else f"{e.code}\n")
     except Exception as e:  # the board must survive anything a command does
         buf.write(f"error: {type(e).__name__}: {e}\n")
         buf.write("".join(traceback.format_exc()))
@@ -115,6 +118,58 @@ def pack_theme(name: str, t: dict) -> Theme:
                  panel=t["faint"], success=t["secondary"], warning=mix(t["accent"], "#e0b050", 0.5),
                  error="#e06070", dark=True)
 
+
+def layout_map(present: list[dict], names: dict[int, str], main_n: int, width: int = 64,
+               max_rows: int = 9) -> Text:
+    """The monitors drawn where Windows places them, each box labelled with its number,
+    its livery name and its size — the same picture as Windows' display settings."""
+    if not present:
+        return Text("no monitors found", style="dim")
+    x0 = min(d["rect"][0] for d in present)
+    y0 = min(d["rect"][1] for d in present)
+    x1 = max(d["rect"][2] for d in present)
+    y1 = max(d["rect"][3] for d in present)
+    sx = min((width - 1) / max(1, x1 - x0), (max_rows - 1) / max(1, (y1 - y0) * 0.45))
+    sy = sx * 0.45  # a character cell is about twice as tall as wide
+    width = round((x1 - x0) * sx) + 1
+    height = max(5, round((y1 - y0) * sy) + 1)
+    grid = [[" "] * width for _ in range(height)]
+    styles = [[""] * width for _ in range(height)]
+    for d in present:
+        l = round((d["rect"][0] - x0) * sx)
+        r = min(width - 1, max(l + 8, round((d["rect"][2] - x0) * sx) - 1))
+        t = round((d["rect"][1] - y0) * sy)
+        b = min(height - 1, max(t + 4, round((d["rect"][3] - y0) * sy) - 1))
+        st = "bold" if d["n"] == main_n else "dim"
+        for x in range(l, r + 1):
+            for y in (t, b):
+                grid[y][x], styles[y][x] = "─", st
+        for y in range(t, b + 1):
+            for x in (l, r):
+                grid[y][x], styles[y][x] = "│", st
+        for (y, x), ch in {(t, l): "┌", (t, r): "┐", (b, l): "└", (b, r): "┘"}.items():
+            grid[y][x], styles[y][x] = ch, st
+        label = [f"{d['n']}  {names.get(d['n'], '')}".rstrip(), f"{d['w']}x{d['h']}"]
+        if d["n"] == main_n:
+            label.append("packs show here")
+        mid = (t + b) // 2 - len(label) // 2
+        for i, line in enumerate(label):
+            y = mid + i
+            if t < y < b:
+                line = line[:max(0, r - l - 2)]
+                x = l + 1 + max(0, (r - l - 1 - len(line)) // 2)
+                for j, ch in enumerate(line):
+                    grid[y][x + j], styles[y][x + j] = ch, "bold" if i == 0 else st
+    out = Text()
+    for y in range(height):
+        for x in range(width):
+            out.append(grid[y][x], style=styles[y][x])
+        if y < height - 1:
+            out.append("\n")
+    return out
+
+
+# ─── dialogs ─────────────────────────────────────────────────────────────────
 
 class Prompt(ModalScreen[str | None]):
     """One-line question. Enter = answer, Esc = cancel."""
@@ -153,15 +208,12 @@ class Choice(ModalScreen[str | None]):
         self.question, self.options, self.box_title = question, options, title
 
     def compose(self) -> ComposeResult:
-        from textual.widgets import OptionList
-        from textual.widgets.option_list import Option
         with Vertical(id="cbox", classes="modal"):
             yield Label(self.question, id="cq")
             yield OptionList(*[Option(label, id=oid) for oid, label in self.options])
 
     def on_mount(self) -> None:
         self.query_one("#cbox").border_title = self.box_title
-        from textual.widgets import OptionList
         self.query_one(OptionList).focus()
 
     def on_option_list_option_selected(self, event) -> None:
@@ -171,97 +223,30 @@ class Choice(ModalScreen[str | None]):
         self.dismiss(None)
 
 
-class ConsoleScreen(ModalScreen[None]):
-    """Everything: the board's own output (tracebacks too) and the listener's log, which is
-    where hotkey presses, wallpaper switches and their errors go. Esc closes."""
-
-    BINDINGS = [Binding("escape", "close", "close"), Binding("l", "close", show=False),
-                Binding("c", "copy_path", "where the logs are")]
-
-    def __init__(self, history: list[str]):
-        super().__init__()
-        self.history = history
-        self._listen_pos = 0
-
-    def compose(self) -> ComposeResult:
-        with Vertical(id="conbox"):
-            yield Label("board", classes="conhead")
-            yield RichLog(id="conboard", markup=False, wrap=True, highlight=False)
-            yield Label("listener  (state/listen.log)", classes="conhead")
-            yield RichLog(id="conlisten", markup=False, wrap=True, highlight=False)
-            yield Footer()
-
-    def on_mount(self) -> None:
-        self.query_one("#conbox").border_title = "console  ·  Esc closes"
-        for text in self.history:
-            self.add(text)
-        self.app.console_screen = self
-        self.tail_listener(first=True)
-        self.set_interval(1.0, self.tail_listener)
-
-    def add(self, text: str) -> None:
-        log = self.query_one("#conboard", RichLog)
-        for line in text.splitlines():
-            log.write(Text(line, style=line_style(line)))
-
-    def tail_listener(self, first: bool = False) -> None:
-        f = livery.STATE / "listen.log"
-        try:
-            size = f.stat().st_size
-            if first:
-                self._listen_pos = max(0, size - 20000)  # the last ~20 kB
-            if size < self._listen_pos:
-                self._listen_pos = 0  # a new log
-            if size == self._listen_pos:
-                return
-            with open(f, "rb") as fh:
-                fh.seek(self._listen_pos)
-                chunk = fh.read().decode("utf-8", "replace")
-                self._listen_pos = fh.tell()
-        except OSError:
-            if first:
-                self.query_one("#conlisten", RichLog).write(
-                    Text(f"no listener log yet ({f}) — the listener writes it when it runs hidden", style="dim"))
-            return
-        log = self.query_one("#conlisten", RichLog)
-        for line in chunk.splitlines():
-            log.write(Text(line, style=line_style(line)))
-
-    def action_copy_path(self) -> None:
-        self.query_one("#conboard", RichLog).write(
-            Text(f"logs: {BOARD_LOG}  and  {livery.STATE / 'listen.log'}", style="bold"))
-
-    def action_close(self) -> None:
-        self.app.console_screen = None
-        self.dismiss(None)
-
-
 HELP = """HOW LIVERY WORKS
 
 A pack is one wallpaper plus six colors taken from it. Switching a pack changes the
-wallpaper and recolors whatever follows the palette: Discord, Spotify, the browser, RGB.
+wallpaper and recolors whatever follows the palette: Discord, Spotify, browsers, RGB, termwall.
 
-  1. Make packs:   i = from a picture or video file    a = from a Wallpaper Engine wallpaper
-  2. Switch:       arrows to pick, Enter to switch. Or the hotkey shown in the "key" column
-                   (Ctrl+Alt+1, 2, 3... by default), from anywhere, board closed.
-  3. Hotkeys:      k gives the selected pack a key. Packs without one sit in the stash.
+TABS (number keys)
+  1 packs     make packs (i picture, a Wallpaper Engine), switch (Enter), hotkeys (k)
+  2 screens   your monitors as Windows places them. Left: a pack; right: what it shows on each
+              monitor. Enter sets it, d sets what a monitor shows when a pack says nothing
+  3 apps      Discord, Spotify, browsers and lights: Enter turns one on or off
+  4 settings  engine, sound, hotkey slots, transitions, logon, port. Enter changes a row
+  5 console   everything that happened: full errors and the listener's log
+
+Each tab lists its keys at the bottom. ctrl+p searches every action by name.
 
 THE LISTENER
-
-Hotkeys, and image or video wallpapers, need the listener: a small hidden program that
-starts at logon. The status panel shows whether it runs. If it doesn't: press L.
-If its port is taken by another program, L picks a free port and restarts it.
+Hotkeys, and picture or video wallpapers, need the listener: a small hidden program that
+starts at logon. The packs tab says whether it runs. If not: press L.
 
 WHEN SOMETHING GOES WRONG
+Open the console (5). The same text is in state/board.log and state/listen.log in your
+livery folder; send those with a bug report.
 
-  l opens the console: everything the board did, full errors, and the listener's log.
-  The same text is in state/board.log and state/listen.log — send those with a bug report.
-
-OTHER KEYS
-
-  m  the menu, everything grouped       ctrl+p  search all actions by name
-  M  wallpaper sound on/off             e  change a color     c  recompute the palette
-  q  quit                               Esc  closes any dialog
+  L  start / restart the listener     M  wallpaper sound on/off     q  quit
 """
 
 
@@ -279,108 +264,141 @@ class HelpScreen(ModalScreen[None]):
         self.dismiss(None)
 
 
-# Everything the board can do: (action, key, label). The command palette (ctrl+p) searches
-# them all, the menu (m) groups them (MENU); the footer only shows the everyday keys.
-ACTIONS = [
-    ("apply", "enter", "Switch to the selected pack"),
-    ("add_image", "i", "New pack from an image or a video"),
-    ("add_workshop", "a", "New pack from a Wallpaper Engine wallpaper"),
-    ("set_key", "k", "Give the pack a hotkey (or put it in the stash)"),
-    ("place", "p", "Put something on another screen for this pack"),
-    ("edit_color", "e", "Change one color of the palette"),
-    ("palette", "c", "Recompute the palette (all screens / main / what's on screen)"),
-    ("transition", "t", "How this pack fades in"),
-    ("pack_engine", "g", "This pack's own engine (e.g. a WE scene live in WE)"),
-    ("bake", "b", "Bake a WE scene into a loop / play it live again"),
-    ("poster", "o", "Re-grab a WE scene's poster frame"),
-    ("remove", "x", "Delete the pack for good"),
-    ("engine", "E", "Wallpaper engine: Windows / Lively / Wallpaper Engine"),
-    ("screens", "s", "Monitors: list them, name one"),
-    ("apps", "A", "Apps in the pack's colors: Discord, Spotify, browsers…"),
-    ("hotkeys", "h", "Hotkey slots: preset, add, remove, change"),
-    ("auto", "S", "Schedule, shuffle, the pack at logon"),
-    ("mute", "M", "Wallpaper sound on / off"),
-    ("listener", "L", "Start or restart the listener (hotkeys, picture switching)"),
-    ("console", "l", "Console: full output, errors, the listener's log"),
-    ("help", "question_mark", "Help: how livery works"),
-    ("refresh", "r", "Refresh"),
-    ("quit", "q", "Quit"),
-]
-EVERYDAY = {"apply", "menu", "set_key", "add_image", "console", "help", "quit"}
-SHORT = {"apply": "apply", "set_key": "hotkey", "add_image": "new pack", "place": "screens", "quit": "quit",
-         "console": "console", "help": "help"}
-KEY_LABEL = {"question_mark": "?"}
+# ─── tabs ────────────────────────────────────────────────────────────────────
 
-
-# The menu (m): the same actions, grouped, with short names and the key on the same line.
-MENU = [
-    ("This pack", [("apply", "Apply"), ("set_key", "Hotkey"), ("place", "Put on a screen"),
-                   ("edit_color", "Change a color"), ("palette", "Recompute palette"),
-                   ("transition", "Transition"), ("pack_engine", "Engine for this pack"),
-                   ("bake", "Bake / play live"), ("poster", "Re-grab poster"), ("remove", "Delete")]),
-    ("New pack", [("add_image", "From a picture or video"), ("add_workshop", "From Wallpaper Engine")]),
-    ("Setup", [("engine", "Wallpaper engine"), ("screens", "Monitors"), ("apps", "Apps"),
-               ("hotkeys", "Hotkey slots"), ("auto", "Schedule and shuffle"), ("mute", "Sound on / off"),
-               ("listener", "Start the listener"), ("console", "Console"), ("help", "Help"),
-               ("search", "Search everything"), ("quit", "Quit")]),
-]
-KEY_OF = {a: KEY_LABEL.get(k, k) for a, k, _ in ACTIONS} | {"search": "ctrl+p"}
-
-
-class MenuScreen(ModalScreen[str | None]):
-    """Three columns of actions. Up/down within a column, left/right between them, Enter runs."""
-
-    BINDINGS = [Binding("escape", "cancel", "cancel"), Binding("left", "col(-1)", show=False),
-                Binding("right", "col(1)", show=False)]
-
-    def __init__(self, pack: str | None):
-        super().__init__()
-        self.pack = pack
+class PacksPane(Vertical):
+    BINDINGS = [
+        Binding("enter", "app.apply", "switch"),
+        Binding("i", "app.add_image", "new: picture"),
+        Binding("a", "app.add_workshop", "new: WE"),
+        Binding("k", "app.set_key", "hotkey"),
+        Binding("p", "app.place", "screens"),
+        Binding("e", "app.edit_color", "color"),
+        Binding("c", "app.palette", "palette"),
+        Binding("t", "app.transition", "transition", show=False),
+        Binding("g", "app.pack_engine", "engine", show=False),
+        Binding("b", "app.bake", "bake", show=False),
+        Binding("o", "app.poster", "poster", show=False),
+        Binding("x", "app.remove", "delete"),
+    ]
 
     def compose(self) -> ComposeResult:
-        from textual.widgets import OptionList
-        from textual.widgets.option_list import Option
-        with Horizontal(id="menu", classes="modal"):
-            for title, items in MENU:
-                with Vertical(classes="menucol"):
-                    head = f"{title}: {self.pack}" if title == "This pack" and self.pack else title
-                    yield Label(head, classes="menuhead")
-                    opts = []
-                    for action, label in items:
-                        t = Text(f"{label:<26}")
-                        t.append(KEY_OF.get(action, ""), style="bold")
-                        opts.append(Option(t, id=action))
-                    yield OptionList(*opts, classes="menulist")
+        with Horizontal(id="main"):
+            with Vertical(id="left"):
+                with Vertical(id="slots", classes="panel"):
+                    yield DataTable(id="keys", cursor_type="row", show_header=True)
+                with Vertical(id="stashp", classes="panel"):
+                    yield DataTable(id="stash", cursor_type="row", show_header=False)
+                yield Static(id="state", classes="panel")
+            with Vertical(id="right"):
+                with Vertical(id="card", classes="panel"):
+                    yield Static(id="thumb")
+                    yield Static(id="cardbody")
 
-    def on_mount(self) -> None:
-        self.query_one("#menu").border_title = "livery"
-        self.query(".menulist").first().focus()
 
-    def action_col(self, step: int) -> None:
-        lists = list(self.query(".menulist"))
-        now = next((i for i, w in enumerate(lists) if w.has_focus), 0)
-        lists[(now + step) % len(lists)].focus()
+class ScreensPane(Vertical):
+    BINDINGS = [
+        Binding("enter", "app.screen_set", "set for this pack"),
+        Binding("x", "app.screen_clear", "back to default"),
+        Binding("d", "app.screen_default", "monitor default"),
+        Binding("n", "app.screen_name", "name"),
+        Binding("m", "app.screen_main", "make main"),
+        Binding("f", "app.screen_forget", "forget name", show=False),
+        Binding("i", "app.screen_identify", "identify"),
+    ]
 
-    def on_option_list_option_selected(self, event) -> None:
-        self.dismiss(event.option.id)
+    def compose(self) -> ComposeResult:
+        yield Static(id="scrmap", classes="panel")
+        with Horizontal(id="scrrow"):
+            with Vertical(id="scrpackp", classes="panel"):
+                yield OptionList(id="scrpacks")
+            with Vertical(id="scrtablep", classes="panel"):
+                yield DataTable(id="scrtable", cursor_type="row")
+                yield Static(id="scrnote")
 
-    def action_cancel(self) -> None:
-        self.dismiss(None)
+
+class AppsPane(Vertical):
+    BINDINGS = [
+        Binding("enter", "app.app_toggle", "on / off"),
+        Binding("plus,equals_sign", "app.app_more", "more color"),
+        Binding("minus", "app.app_less", "less color"),
+        Binding("w", "app.led_wled", "WLED address"),
+        Binding("r", "app.led_role", "light's color"),
+    ]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="appsp", classes="panel"):
+            yield DataTable(id="apptable", cursor_type="row")
+        with Vertical(id="ledsp", classes="panel"):
+            yield DataTable(id="ledtable", cursor_type="row")
+        yield Static(id="appnote")
+
+
+class SettingsPane(Vertical):
+    BINDINGS = [Binding("enter", "app.setting_edit", "change")]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="setp", classes="panel"):
+            yield DataTable(id="settable", cursor_type="row")
+        yield Static(id="setnote")
+
+
+class ConsolePane(Vertical):
+    BINDINGS = [Binding("c", "app.console_where", "where the logs are")]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="conbp", classes="panel"):
+            yield RichLog(id="conboard", markup=False, wrap=True)
+        with Vertical(id="conlp", classes="panel"):
+            yield RichLog(id="conlisten", markup=False, wrap=True)
+
+
+# Everything the board can do, for the search (ctrl+p): (action, label).
+ACTIONS = [
+    ("apply", "Switch to the selected pack"),
+    ("add_image", "New pack from a picture or video"),
+    ("add_workshop", "New pack from a Wallpaper Engine wallpaper"),
+    ("set_key", "Give the pack a hotkey (or put it in the stash)"),
+    ("place", "What the pack shows on each monitor"),
+    ("edit_color", "Change one color of the palette"),
+    ("palette", "Recompute the palette (all screens / main / what's on screen)"),
+    ("transition", "How this pack fades in"),
+    ("pack_engine", "This pack's own engine (e.g. a WE scene live in WE)"),
+    ("bake", "Bake a WE scene into a loop / play it live again"),
+    ("poster", "Re-grab a WE scene's poster frame"),
+    ("remove", "Delete the pack for good"),
+    ("screen_default", "What a monitor shows when a pack says nothing (e.g. termwall)"),
+    ("screen_name", "Name a monitor"),
+    ("screen_main", "Which monitor shows the packs"),
+    ("screen_identify", "Show each monitor's number on it"),
+    ("engine", "Wallpaper engine: Windows / Lively / Wallpaper Engine"),
+    ("hotkeys", "Hotkey slots: preset, add, remove, change"),
+    ("auto", "Schedule, shuffle, the pack at logon"),
+    ("mute", "Wallpaper sound on / off"),
+    ("listener", "Start or restart the listener (hotkeys, picture switching)"),
+    ("help", "Help: how livery works"),
+    ("tab('packs')", "Tab: packs"), ("tab('screens')", "Tab: screens"), ("tab('apps')", "Tab: apps"),
+    ("tab('settings')", "Tab: settings"), ("tab('console')", "Tab: console"),
+    ("quit", "Quit"),
+]
 
 
 class LiveryCommands(Provider):
     """The command palette: every action, found by typing any part of its description."""
 
     async def discover(self) -> Hits:
-        for action, key, label in ACTIONS:
-            yield Hit(1, Text(label), getattr(self.app, f"action_{action}"), help=f"key: {KEY_LABEL.get(key, key)}")
+        for action, label in ACTIONS:
+            yield Hit(1, Text(label), self._runner(action))
 
     async def search(self, query: str) -> Hits:
         matcher = self.matcher(query)
-        for action, key, label in ACTIONS:
+        for action, label in ACTIONS:
             score = matcher.match(f"{label} {action.replace('_', ' ')}")
             if score > 0:
-                yield Hit(score, matcher.highlight(label), getattr(self.app, f"action_{action}"), help=f"key: {KEY_LABEL.get(key, key)}")
+                yield Hit(score, matcher.highlight(label), self._runner(action))
+
+    def _runner(self, action: str):
+        return lambda: self.app.run_action(action)
 
 
 class LiveryApp(App):
@@ -389,8 +407,13 @@ class LiveryApp(App):
     COMMAND_PALETTE_BINDING = "ctrl+p"
     CSS = """
     Screen { layout: vertical; }
-    #top { height: 3; padding: 1 2 0 2; background: $panel; color: $foreground; }
-    #main { height: 1fr; padding: 1 1 0 1; }
+    #top { height: 2; padding: 1 2 0 2; background: $panel; color: $foreground; }
+    TabbedContent { height: 1fr; }
+    TabbedContent ContentSwitcher { height: 1fr; }
+    TabPane { padding: 0 1; height: 1fr; }
+    Tabs { background: $panel; }
+    PacksPane, ScreensPane, AppsPane, SettingsPane, ConsolePane { height: 1fr; }
+    #main { height: 1fr; padding: 1 0 0 0; }
     #left { width: 1fr; min-width: 44; margin: 0 1 0 0; }
     #right { width: 46%; min-width: 50; }
     .panel { border: round $foreground 30%; background: $surface; padding: 0 1; }
@@ -406,71 +429,88 @@ class LiveryApp(App):
     #thumb { height: auto; min-height: 8; content-align: center middle; color: $foreground 50%; }
     #cardbody { padding: 1 0 0 0; }
     #state { height: auto; margin: 1 0 0 0; }
-    #log { height: 10; margin: 1 1 0 1; border: round $foreground 20%; background: $surface; }
-    .modal { width: 80; height: auto; max-height: 80%; border: round $accent; background: $panel; padding: 1 2; }
+    #scrmap { height: auto; margin: 1 0 0 0; padding: 1 2; content-align: center middle; }
+    #scrrow { height: 1fr; margin: 1 0 0 0; }
+    #scrpackp { width: 30; margin: 0 1 0 0; }
+    #scrpacks { height: 1fr; background: $surface; border: none; }
+    #scrtablep { width: 1fr; }
+    #scrnote, #appnote, #setnote { height: auto; color: $foreground 60%; padding: 1 1 0 1; }
+    #appsp { height: auto; margin: 1 0 0 0; }
+    #ledsp { height: auto; margin: 1 0 0 0; }
+    #setp { height: auto; margin: 1 0 0 0; }
+    #conbp { height: 2fr; margin: 1 0 0 0; }
+    #conlp { height: 1fr; margin: 1 0 0 0; }
+    #conboard, #conlisten { background: $surface; }
+    #log { height: 7; margin: 0 1 0 1; border: round $foreground 20%; background: $surface; }
+    .modal { width: 84; height: auto; max-height: 80%; border: round $accent; background: $panel; padding: 1 2; }
     .modal { border-title-color: $accent; border-title-style: bold; }
     Prompt, Choice { align: center middle; }
     #q, #cq { margin-bottom: 1; }
     .modal OptionList { height: auto; max-height: 24; background: $panel; border: none; }
     .footer-key--key { color: $accent; text-style: bold; }
     CommandPalette SearchIcon { display: none; }  /* no emoji anywhere */
-    MenuScreen { align: center middle; }
-    #menu { width: auto; height: auto; padding: 1 1; }
-    .menucol { width: 36; height: auto; margin: 0 1; }
-    .menuhead { color: $accent; text-style: bold; margin: 0 0 1 1; }
-    .menulist { height: auto; background: $panel; border: none; }
-    .menulist:focus { background: $surface; }
-    ConsoleScreen { align: center middle; }
-    #conbox { width: 96%; height: 92%; border: round $accent; background: $panel; padding: 0 1; }
-    #conbox { border-title-color: $accent; border-title-style: bold; }
-    .conhead { color: $accent; text-style: bold; margin: 1 0 0 0; }
-    #conboard { height: 2fr; background: $surface; }
-    #conlisten { height: 1fr; background: $surface; }
     HelpScreen { align: center middle; }
     #helpbox { width: 104; max-width: 100%; }
     """
-    BINDINGS = [Binding("m", "menu", "menu")] + [
-        Binding(key, action, SHORT.get(action, label[:22]), show=action in EVERYDAY)
-        for action, key, label in ACTIONS if key != "enter"
-    ] + [Binding("enter", "apply", "apply")]
+    BINDINGS = [
+        Binding("1", "tab('packs')", "packs", show=False),
+        Binding("2", "tab('screens')", "screens", show=False),
+        Binding("3", "tab('apps')", "apps", show=False),
+        Binding("4", "tab('settings')", "settings", show=False),
+        Binding("5,l", "tab('console')", "console", show=False),
+        Binding("question_mark", "help", "help"),
+        Binding("L", "listener", "listener", show=False),
+        Binding("M", "mute", "sound", show=False),
+        Binding("r", "refresh", "refresh", show=False),
+        Binding("q", "quit", "quit"),
+    ]
 
     def __init__(self) -> None:
         super().__init__()
         self.history: list[str] = []
-        self.console_screen: ConsoleScreen | None = None
         self._listener = "free"
+        self._pack_sel: str | None = None  # the pack picked on the packs tab (also the screens tab's)
+        self._listen_pos = 0
 
     def compose(self) -> ComposeResult:
         yield Static(id="top")
-        with Horizontal(id="main"):
-            with Vertical(id="left"):
-                with Vertical(id="slots", classes="panel"):
-                    yield DataTable(id="keys", cursor_type="row", show_header=True)
-                with Vertical(id="stashp", classes="panel"):
-                    yield DataTable(id="stash", cursor_type="row", show_header=False)
-                yield Static(id="state", classes="panel")
-            with Vertical(id="right"):
-                with Vertical(id="card", classes="panel"):
-                    yield Static(id="thumb")
-                    yield Static(id="cardbody")
+        with TabbedContent(id="tabs", initial="packs"):
+            with TabPane("1 packs", id="packs"):
+                yield PacksPane()
+            with TabPane("2 screens", id="screens"):
+                yield ScreensPane()
+            with TabPane("3 apps", id="apps"):
+                yield AppsPane()
+            with TabPane("4 settings", id="settings"):
+                yield SettingsPane()
+            with TabPane("5 console", id="console"):
+                yield ConsolePane()
         yield RichLog(id="log", markup=False, wrap=True)
         yield Footer()
 
     def on_mount(self) -> None:
-        self.query_one("#slots").border_title = "packs"
-        self.query_one("#stashp").border_title = "stash — no hotkey"
-        self.query_one("#card").border_title = "pack"
-        self.query_one("#state").border_title = "livery"
-        self.query_one("#log").border_title = "log"
+        titles = {"#slots": "packs", "#stashp": "stash — no hotkey", "#card": "pack", "#state": "livery",
+                  "#log": "log", "#scrmap": "monitors, as Windows places them", "#scrpackp": "pack",
+                  "#scrtablep": "what this pack shows", "#appsp": "apps in the pack's colors",
+                  "#ledsp": "lights", "#setp": "settings", "#conbp": "board — everything it did",
+                  "#conlp": "listener — state/listen.log"}
+        for sel, title in titles.items():
+            self.query_one(sel).border_title = title
         for tid in ("#keys", "#stash"):
-            t = self.query_one(tid, DataTable)
-            t.add_columns("key", "pack", "kind", "palette", "")
+            self.query_one(tid, DataTable).add_columns("key", "pack", "kind", "palette", "")
+        self.query_one("#scrtable", DataTable).add_columns("screen", "monitor", "size", "where", "this pack shows",
+                                                           "")
+        self.query_one("#apptable", DataTable).add_columns("app", "", "color", "status")
+        self.query_one("#ledtable", DataTable).add_columns("light", "", "shows", "")
+        self.query_one("#settable", DataTable).add_columns("setting", "now", "")
         self._themed = None
         self._thumb_for = None
         self.refresh_all()
         self.query_one("#keys", DataTable).focus()
         self.set_interval(1.0, self.follow_current)
         self.set_interval(5.0, self.refresh_status)
+        self.set_interval(1.0, self.tail_listener)
+        self.tail_listener(first=True)
         try:
             n = len(self.packs()["packs"])
         except Exception:
@@ -479,7 +519,7 @@ class LiveryApp(App):
             self.log_line("No packs yet. Press i to make one from a picture, a for a Wallpaper Engine "
                           "wallpaper. ? explains everything.")
         else:
-            self.log_line("? help · m menu · l console (full output) · Enter switches the selected pack")
+            self.log_line("tabs: 1 packs · 2 screens · 3 apps · 4 settings · 5 console   ? help · ctrl+p search")
         if self._listener == "free":
             self.log_line("error: the listener is not running — hotkeys are off and pictures won't change. Press L.")
         elif self._listener == "other":
@@ -498,7 +538,11 @@ class LiveryApp(App):
             return None
 
     def selected(self) -> str | None:
-        table = self.focused if isinstance(self.focused, DataTable) else self.query_one("#keys", DataTable)
+        """The row picked on the packs tab (a pack name, or FREE+slot for an empty slot)."""
+        focused = self.focused
+        table = focused if isinstance(focused, DataTable) and focused.id in ("keys", "stash") else None
+        if table is None:
+            return self._pack_sel
         if table.row_count == 0:
             return None
         try:
@@ -509,6 +553,9 @@ class LiveryApp(App):
     def selected_pack(self) -> str | None:
         name = self.selected()
         return None if not name or name.startswith(FREE) else name
+
+    def active_tab(self) -> str:
+        return self.query_one("#tabs", TabbedContent).active
 
     def follow_current(self) -> None:
         """Hotkeys switch packs behind the board's back: follow them (theme, marks)."""
@@ -528,7 +575,7 @@ class LiveryApp(App):
         try:
             data = self.packs()
         except Exception as e:
-            self.log_line(f"packs.json: {e}")
+            self.log_line(f"error: packs.json: {e}")
             return
         cur = self.current_pack()
         self.apply_theme(cur, data)
@@ -557,12 +604,21 @@ class LiveryApp(App):
         top.append(cur or "—", style="bold")
         top.append("   engine ", style="dim")
         top.append(livery.engine_of(data))
-        top.append("   screens ", style="dim")
-        top.append(", ".join(self.screen_names()))
-        top.append("   ·   m = menu", style="dim italic")
+        top.append("   sound ", style="dim")
+        top.append("off" if data.get("mute") else "on")
+        top.append("   ·   1-5 tabs   ? help   ctrl+p search", style="dim italic")
         self.query_one("#top", Static).update(top)
+        if self._pack_sel is None or self._pack_sel not in data["packs"]:
+            self._pack_sel = self.selected() if self.focused in (keys, stash) else (cur or next(iter(data["packs"]), None))
         self.show_detail()
         self.refresh_status()
+        tab = self.active_tab()
+        if tab == "screens":
+            self.refresh_screens()
+        elif tab == "apps":
+            self.refresh_apps()
+        elif tab == "settings":
+            self.refresh_settings()
 
     def row(self, key: str, name: str, p: dict, cur: str | None):
         src = livery.pack_source(p)
@@ -611,6 +667,7 @@ class LiveryApp(App):
                 t.append(f"{sname:8}", style="bold")
                 t.append(f" {kind_:9} {os.path.basename(path)}")
                 t.append("  (screen default)\n" if default else "\n", style="dim italic")
+            t.append("p: change what it shows on each monitor", style="dim italic")
         body.update(t)
         w, h = self.thumb_size()
         if self._thumb_for != (name, w):
@@ -647,9 +704,9 @@ class LiveryApp(App):
 
     def refresh_status(self) -> None:
         def dot(t: Text, ok, label: str, note: str = "") -> None:
-            t.append(" ● " if ok else " ○ ", style="bold" if ok else "dim")
-            t.append(label, style="" if ok else "dim")
-            t.append(f"  {note}\n" if note else "\n", style="dim")
+            t.append(" ● " if ok else " ○ ", style="bold" if ok else "bold red")
+            t.append(label, style="" if ok else "bold")
+            t.append(f"  {note}\n" if note else "\n", style="dim" if ok else "")
 
         try:
             data = self.packs()
@@ -661,30 +718,414 @@ class LiveryApp(App):
         dot(t, state == "livery", "listener", {
             "livery": f":{livery.LIVERY_PORT}",
             "free": "NOT RUNNING: hotkeys off, pictures won't change. Press L",
-            "other": f"port {livery.LIVERY_PORT} is used by another program. Press L to pick a free one"}[state])
-        if data.get("mute"):
-            dot(t, True, "muted", "wallpaper sound off (M)")
+            "other": f"port {livery.LIVERY_PORT} is used by another program. Press L"}[state])
         leds = data.get("leds", [])
         if "openrgb" in leds:
-            dot(t, port_open(6742), "OpenRGB", ":6742")
+            dot(t, port_open(6742), "OpenRGB", ":6742" if port_open(6742) else "not answering: start its SDK server")
         if "wled" in leds and (data.get("wled") or {}).get("host"):
             dot(t, port_open(80, data["wled"]["host"]), "WLED", data["wled"]["host"])
-        for other in (x for x in leds if x not in ("openrgb", "wled")):
-            dot(t, True, other, "plugin")
         try:
             tw = livery.termwall_dir()
             if (tw / "termwall_api.py").exists():
-                dot(t, port_open(9002), "termwall", ":9002")
+                dot(t, port_open(9002), "termwall", ":9002" if port_open(9002) else "its API is not running")
         except Exception:
             pass
         apps = data.get("apps", [])
-        if apps:
-            t.append("\n apps  ", style="dim")
-            t.append(", ".join(apps) + "\n")
+        t.append("\n apps   ", style="dim")
+        t.append((", ".join(apps) or "none") + "   (tab 3)\n")
         self.query_one("#state", Static).update(t)
 
+    # ─── screens tab ──────────────────────────────────────────────────────
+
+    def scr_pack(self) -> str | None:
+        ol = self.query_one("#scrpacks", OptionList)
+        if ol.highlighted is None or ol.option_count == 0:
+            return None
+        return ol.get_option_at_index(ol.highlighted).id
+
+    def scr_screen(self) -> str | None:
+        t = self.query_one("#scrtable", DataTable)
+        if t.row_count == 0:
+            return None
+        try:
+            return t.coordinate_to_cell_key(t.cursor_coordinate).row_key.value
+        except Exception:
+            return None
+
+    def refresh_screens(self) -> None:
+        from liverylib.screens import displays, main_display, pack_screens, positions, screen_map, shown
+        data = self.packs()
+        present = displays()
+        smap = screen_map(data, present)
+        by_n = {s["n"]: name for name, s in smap.items()}
+        main_n = main_display(data)
+        named = {n: (name if not name.startswith("display") else "") for n, name in by_n.items()}
+        self.query_one("#scrmap", Static).update(layout_map(present, named, main_n,
+                                                            width=min(90, max(40, self.size.width - 12))))
+        ol = self.query_one("#scrpacks", OptionList)
+        want = self.scr_pack() or self._pack_sel or self.current_pack()
+        names = list(data["packs"])
+        ol.clear_options()
+        cur = self.current_pack()
+        ol.add_options([Option(Text(f"{n}{'  ● now' if n == cur else ''}"), id=n) for n in names])
+        if names:
+            ol.highlighted = names.index(want) if want in names else 0
+        self.fill_screen_table(data, present, smap)
+
+    def fill_screen_table(self, data=None, present=None, smap=None) -> None:
+        from liverylib.screens import displays, pack_screens, positions, screen_map, shown
+        data = data or self.packs()
+        present = present if present is not None else displays()
+        smap = smap or screen_map(data, present)
+        pos = positions(present)
+        dims = {d["n"]: d for d in present}
+        table = self.query_one("#scrtable", DataTable)
+        keep = table.cursor_row
+        table.clear()
+        name = self.scr_pack()
+        p = data["packs"].get(name) if name else None
+        entries = pack_screens(p, data) if p else {}
+        own = set((p or {}).get("screens") or {}) | ({"main"} if p and livery.pack_source(p) else set())
+        for sname, s in smap.items():
+            d = dims.get(s["n"])
+            what = shown(entries.get(sname, {})) if p else None
+            if what:
+                show = Text(f"{what[0]}  {os.path.basename(what[1])}")
+                src = Text("pack's own" if sname in own else "monitor default", style="dim italic")
+            else:
+                show, src = Text("nothing — left as it is", style="dim"), Text("")
+            table.add_row(Text(sname, style="bold" if sname == "main" else ""), str(s["n"]),
+                          f"{d['w']}x{d['h']}" if d else "not connected", pos.get(s["n"], "") if d else "",
+                          show, src, key=sname)
+        if table.row_count:
+            table.move_cursor(row=min(keep, table.row_count - 1))
+        self.query_one("#scrtablep").border_title = f"what {name} shows" if name else "what the pack shows"
+        self.query_one("#scrnote", Static).update(Text(
+            "Enter: set what this pack shows on the monitor   x: back to the monitor's default\n"
+            "d: the monitor's default (shown by every pack that says nothing, e.g. termwall)\n"
+            "Tab moves between the pack list and the monitors. A change shows on the next switch."))
+
+    def on_option_list_option_highlighted(self, event) -> None:
+        if event.option_list.id == "scrpacks":
+            self.fill_screen_table()
+
+    def ask_content(self, question: str, then, default_label: str | None = None) -> None:
+        """What goes on a monitor: a guided choice, then the one thing it needs. then(spec)
+        gets a string for resolve_content, or None for "the default" / "nothing"."""
+        opts = [("file", "a picture or a video file"),
+                ("workshop", "a Wallpaper Engine wallpaper (Workshop id or Steam link)"),
+                ("html", "a web page (.html file)")]
+        try:
+            if (livery.termwall_dir() / "index.html").exists():
+                opts.append(("termwall", "termwall: live system stats in the pack's colors"))
+        except Exception:
+            pass
+        if default_label:
+            opts.append(("none", default_label))
+
+        def picked(v):
+            if v is None:
+                return
+            if v == "termwall":
+                then("termwall")
+            elif v == "none":
+                then(None)
+            elif v == "file":
+                self.push_screen(Prompt("Path to the picture or video (Explorer: right-click, Copy as path):",
+                                        r"C:\Users\me\Pictures\wall.png"), lambda s: s and checked_file(s))
+            elif v == "workshop":
+                self.push_screen(Prompt("Workshop id (the number in the wallpaper's Steam link) or the link:",
+                                        "3401768495"), lambda s: s and checked_workshop(s))
+            else:
+                self.push_screen(Prompt("Path to the .html file:", r"C:\path\to\index.html"),
+                                 lambda s: s and checked_html(s))
+
+        def checked_file(s):
+            f = livery.Path(s.strip().strip('"').strip("'"))
+            if not f.is_file():
+                self.log_line(f"error: no such file: {f}")
+            elif f.suffix.lower() not in livery.IMAGE_EXTS + livery.VIDEO_EXTS:
+                self.log_line(f"error: {f.name} is not a picture or video ({', '.join(livery.IMAGE_EXTS + livery.VIDEO_EXTS)})")
+            elif f.suffix.lower() in livery.VIDEO_EXTS and not livery.ffmpeg_ok() and f.suffix.lower() != ".webm":
+                self.log_line("error: this video needs converting and that needs ffmpeg — run install.ps1 -Ffmpeg")
+            else:
+                then(str(f))
+
+        def checked_workshop(s):
+            s = s.strip()
+            if "id=" in s:
+                s = s.split("id=", 1)[1].split("&", 1)[0]
+            if not s.isdigit() and not livery.Path(s).is_dir():
+                self.log_line(f"error: {s!r} is not a Workshop id (the number in the wallpaper's Steam link)")
+            else:
+                then(s)
+
+        def checked_html(s):
+            f = livery.Path(s.strip().strip('"').strip("'"))
+            if not f.is_file() or f.suffix.lower() not in (".html", ".htm"):
+                self.log_line(f"error: not an .html file: {f}")
+            else:
+                then(str(f))
+
+        self.push_screen(Choice(question, opts), picked)
+
+    def action_screen_set(self) -> None:
+        name, screen = self.scr_pack(), self.scr_screen()
+        if not name or not screen:
+            self.log_line("pick a pack on the left and a monitor on the right")
+            return
+        self.ask_content(f"What should {name} show on {screen}?",
+                         lambda spec: self.run_job(f"{name} on {screen}", livery.place, name, screen, spec),
+                         None if screen == "main" else "the monitor's default (or nothing, without one)")
+
+    def action_screen_clear(self) -> None:
+        name, screen = self.scr_pack(), self.scr_screen()
+        if name and screen and screen != "main":
+            self.run_job(f"{name} on {screen}: default", livery.place, name, screen, None)
+        elif screen == "main":
+            self.log_line("the main monitor always shows the pack's own wallpaper — Enter gives it another one")
+
+    def action_screen_default(self) -> None:
+        screen = self.scr_screen()
+        if not screen:
+            return
+        if screen == "main":
+            self.log_line("the main monitor shows each pack's own wallpaper — defaults are for the other monitors")
+            return
+        self.ask_content(f"What should {screen} show whenever a pack says nothing?",
+                         lambda spec: self.run_job(f"default for {screen}", livery.screen_default, screen, spec),
+                         "nothing (leave it as it is)")
+
+    def action_screen_name(self) -> None:
+        screen = self.scr_screen()
+        if not screen:
+            return
+        from liverylib.screens import displays, screen_map
+        n = screen_map(self.packs(), displays())[screen]["n"]
+        if screen == "main":
+            self.log_line("the main monitor keeps the name main")
+            return
+
+        def got(nm):
+            if not nm:
+                return
+            nm = nm.strip()
+            if nm == "main" or not nm.replace("-", "").replace("_", "").isalnum():
+                self.log_line("error: a monitor name uses letters, digits, - and _ (and isn't 'main')")
+                return
+            self.quick(livery.cmd_screens, ["name", nm, str(n)])
+        self.push_screen(Prompt(f"Name for monitor {n} (e.g. side, left, top):", "side"), got)
+
+    def action_screen_main(self) -> None:
+        screen = self.scr_screen()
+        if not screen:
+            return
+        from liverylib.screens import displays, screen_map
+        n = screen_map(self.packs(), displays())[screen]["n"]
+        if screen == "main":
+            self.log_line(f"monitor {n} already shows the packs")
+            return
+
+        def ok(v):
+            if v != "yes":
+                return
+            if not screen.startswith("display"):
+                self.quick(livery.forget_screen, screen)
+            self.quick(livery.set_main_screen, n)
+        self.push_screen(Choice(f"Show the packs on monitor {n} from now on?",
+                                [("yes", f"yes, monitor {n} becomes the main one"), ("no", "no")]), ok)
+
+    def action_screen_forget(self) -> None:
+        screen = self.scr_screen()
+        if screen and screen != "main" and not screen.startswith("display"):
+            self.quick(livery.forget_screen, screen)
+
+    def action_screen_identify(self) -> None:
+        self.run_job("identify monitors", livery.cmd_screens, ["identify"])
+
+    # ─── apps tab ─────────────────────────────────────────────────────────
+
+    def refresh_apps(self) -> None:
+        from liverylib.apps import app_names, intensity, load_plugin
+        data = self.packs()
+        on = set(data.get("apps", []))
+        table = self.query_one("#apptable", DataTable)
+        keep = table.cursor_row
+        table.clear()
+        for a in app_names():
+            ready, note = True, ""
+            try:
+                mod = load_plugin(a)
+                if hasattr(mod, "status"):
+                    ready, note = mod.status(data)
+            except Exception as e:
+                ready, note = False, f"error: {e}"
+            table.add_row(Text(a, style="bold" if a in on else ""),
+                          Text("● on" if a in on else "○ off", style="bold" if a in on else "dim"),
+                          f"{intensity(data, a)}%", Text(note, style="" if ready else "bold red"), key=a)
+        if table.row_count:
+            table.move_cursor(row=min(keep, table.row_count - 1))
+        leds = data.get("leds", [])
+        roles = data.get("led_roles") or {}
+        lt = self.query_one("#ledtable", DataTable)
+        keep = lt.cursor_row
+        lt.clear()
+        notes = {"openrgb": "RAM, motherboard, fans — needs OpenRGB's SDK server",
+                 "wled": f"LED strip at {(data.get('wled') or {}).get('host') or '(no address — press w)'}"}
+        for n in dict.fromkeys(list(livery.led_names()) + leds):
+            lt.add_row(Text(n, style="bold" if n in leds else ""),
+                       Text("● on" if n in leds else "○ off", style="bold" if n in leds else "dim"),
+                       roles.get(n, "accent"), Text(notes.get(n, "plugin"), style="dim"), key=n)
+        if lt.row_count:
+            lt.move_cursor(row=min(keep, lt.row_count - 1))
+        self.query_one("#appnote", Static).update(Text(
+            "Enter turns the selected app or light on/off.  + / - : how much of the accent an app takes.\n"
+            "Discord needs Vencord, Spotify needs Spicetify (install.ps1 offers both)."))
+
+    def _apps_row(self) -> tuple[str | None, str | None]:
+        f = self.focused
+        if not isinstance(f, DataTable) or f.id not in ("apptable", "ledtable") or f.row_count == 0:
+            return None, None
+        return f.id, f.coordinate_to_cell_key(f.cursor_coordinate).row_key.value
+
+    def action_app_toggle(self) -> None:
+        which, name = self._apps_row()
+        if not name:
+            return
+        data = self.packs()
+        if which == "apptable":
+            on = name in data.get("apps", [])
+            self.run_job(f"apps {'off' if on else 'on'} {name}", livery.cmd_apps, ["off" if on else "on", name])
+        else:
+            on = name in data.get("leds", [])
+            if name == "wled" and not on and not (data.get("wled") or {}).get("host"):
+                self.action_led_wled()
+                return
+            self.quick(livery.cmd_leds, ["off" if on else "on", name])
+
+    def _app_step(self, step: int) -> None:
+        which, name = self._apps_row()
+        if which != "apptable":
+            return
+        from liverylib.apps import intensity
+        n = max(0, min(100, intensity(self.packs(), name) + step))
+        self.run_job(f"{name} color {n}%", livery.cmd_apps, ["intensity", str(n), name])
+
+    def action_app_more(self) -> None:
+        self._app_step(5)
+
+    def action_app_less(self) -> None:
+        self._app_step(-5)
+
+    def action_led_wled(self) -> None:
+        host = (self.packs().get("wled") or {}).get("host") or ""
+        self.push_screen(Prompt("WLED strip's address (shown in the WLED app), optionally brightness 1-255:",
+                                "192.168.1.50 50", host),
+                         lambda s: s and self.quick(livery.cmd_leds, ["wled", *s.split()[:2]]))
+
+    def action_led_role(self) -> None:
+        which, name = self._apps_row()
+        if which != "ledtable":
+            self.log_line("pick a light first (the lower table)")
+            return
+        self.push_screen(Choice(f"Which palette color does {name} show?", [(r, r) for r in livery.LED_ROLES]),
+                         lambda r: r and self.quick(livery.cmd_leds, ["role", name, r]))
+
+    # ─── settings tab ─────────────────────────────────────────────────────
+
+    def settings_rows(self, data: dict) -> list[tuple[str, str, str, str]]:
+        a = data.get("auto") or {}
+        t = data.get("transition") or {}
+        boot = data.get("boot", "last")
+        sched = ", ".join(f"{e['at']} {e['pack']}" for e in a.get("schedule", [])) or "none"
+        shuffle = f"every {a['shuffle']['every']} min" if a.get("shuffle") else "off"
+        tw = livery.termwall_dir()
+        return [
+            ("engine", "Wallpaper engine", livery.engine_of(data), "who shows the wallpapers"),
+            ("mute", "Wallpaper sound", "off" if data.get("mute") else "on", "Wallpaper Engine / Lively sound"),
+            ("hotkeys", "Hotkey slots", f"{len(livery.hotkeys(data))}: {', '.join(livery.hotkeys(data)[:3])}…",
+             "preset, add, remove, change"),
+            ("transition", "Transition", f"{t.get('style', 'fade')} {t.get('ms', 350)} ms",
+             "how a picture fades in (packs can override)"),
+            ("auto", "At logon / schedule / shuffle", f"logon: {boot} · schedule: {sched} · shuffle: {shuffle}", ""),
+            ("termwall", "termwall folder", str(tw) if (tw / "index.html").exists() else "not found",
+             "github.com/PantoYT/termwall"),
+            ("port", "Listener port", str(livery.LIVERY_PORT), "change only when another program needs it"),
+            ("listener", "Listener", {"livery": "running", "free": "NOT RUNNING", "other": "port taken"}[self._listener],
+             "Enter starts / restarts it"),
+            ("folder", "Your livery folder", str(livery.HOME), "packs.json, state/, logs"),
+        ]
+
+    def refresh_settings(self) -> None:
+        data = self.packs()
+        table = self.query_one("#settable", DataTable)
+        keep = table.cursor_row
+        table.clear()
+        for key, label, value, hint in self.settings_rows(data):
+            table.add_row(Text(label, style="bold"), value, Text(hint, style="dim"), key=key)
+        if table.row_count:
+            table.move_cursor(row=min(keep, table.row_count - 1))
+        self.query_one("#setnote", Static).update(Text(
+            "Enter changes the selected setting. The first-run questions again: run `livery setup` in a terminal."))
+
+    def action_setting_edit(self) -> None:
+        t = self.query_one("#settable", DataTable)
+        if t.row_count == 0:
+            return
+        key = t.coordinate_to_cell_key(t.cursor_coordinate).row_key.value
+        if key == "engine":
+            self.action_engine()
+        elif key == "mute":
+            self.action_mute()
+        elif key == "hotkeys":
+            self.action_hotkeys()
+        elif key == "transition":
+            self.push_screen(Choice("How pictures fade in (all packs):", [(s, s) for s in livery.TRANSITIONS]),
+                             lambda st: st and self.push_screen(
+                                 Prompt(f"{st}: how long, in ms (0-5000)? Enter = 350", "350", default="350"),
+                                 lambda ms: ms and ms.isdigit() and self.quick(livery.set_transition, "all", st, int(ms))))
+        elif key == "auto":
+            self.action_auto()
+        elif key == "termwall":
+            self.push_screen(Prompt("termwall's folder (where index.html is), or 'none':", r"C:\Users\me\termwall"),
+                             lambda s: s and self.quick(livery.cmd_termwall, [s]))
+        elif key == "port":
+            self.push_screen(Prompt("Port number, or 'auto' for a free one:", "auto", "auto"),
+                             lambda s: s and self.quick(livery.cmd_port, [s]))
+        elif key == "listener":
+            self.action_listener()
+        elif key == "folder":
+            os.startfile(str(livery.HOME))  # Explorer
+
+    # ─── console tab and the log ──────────────────────────────────────────
+
+    def tail_listener(self, first: bool = False) -> None:
+        f = livery.STATE / "listen.log"
+        log = self.query_one("#conlisten", RichLog)
+        try:
+            size = f.stat().st_size
+            if first:
+                self._listen_pos = max(0, size - 20000)  # the last ~20 kB
+            if size < self._listen_pos:
+                self._listen_pos = 0  # a new log
+            if size == self._listen_pos:
+                return
+            with open(f, "rb") as fh:
+                fh.seek(self._listen_pos)
+                chunk = fh.read().decode("utf-8", "replace")
+                self._listen_pos = fh.tell()
+        except OSError:
+            if first:
+                log.write(Text(f"no listener log yet ({f}) — the listener writes it when it runs hidden", style="dim"))
+            return
+        for line in chunk.splitlines():
+            log.write(Text(line, style=line_style(line)))
+
+    def action_console_where(self) -> None:
+        self.log_line(f"logs: {BOARD_LOG}  and  {livery.STATE / 'listen.log'}")
+
     def log_line(self, text: str) -> None:
-        """The log at the bottom shows each message's first lines; the console (l) and
+        """The log at the bottom shows each message's first lines; the console tab and
         state/board.log keep everything, tracebacks included."""
         if not text:
             return
@@ -692,14 +1133,15 @@ class LiveryApp(App):
         self.history.append(text)
         del self.history[:-2000]
         lines = text.splitlines()
+        con = self.query_one("#conboard", RichLog)
+        for line in lines:
+            con.write(Text(line, style=line_style(line)))
         if any(l.startswith("Traceback") for l in lines):
             cut = next(i for i, l in enumerate(lines) if l.startswith("Traceback"))
-            lines = lines[:cut] + ["  (details: press l for the console)"]
+            lines = lines[:cut] + ["  (details: press 5 for the console)"]
         log = self.query_one("#log", RichLog)
         for line in lines:
             log.write(Text(line, style=line_style(line)))
-        if self.console_screen is not None:
-            self.console_screen.add(text)
 
     def report(self, where: str, e: BaseException) -> None:
         import traceback
@@ -719,13 +1161,40 @@ class LiveryApp(App):
                     self.report(getattr(screen, "question", type(screen).__name__), e)
         return super().push_screen(screen, callback, *args, **kwargs)
 
-    def on_data_table_row_highlighted(self, _event) -> None:
-        self.show_detail()
+    # ─── events ───────────────────────────────────────────────────────────
 
-    def on_data_table_row_selected(self, _event) -> None:
-        # DataTable keeps Enter for itself (select row), so the app's "enter" binding never
-        # fires while a table has focus — the selection event is the real "apply".
-        self.action_apply()
+    def on_data_table_row_highlighted(self, event) -> None:
+        if event.data_table.id in ("keys", "stash"):
+            self._pack_sel = self.selected()
+            self.show_detail()
+
+    def on_data_table_row_selected(self, event) -> None:
+        # DataTable keeps Enter for itself (select row), so a pane's "enter" binding never fires
+        # while a table has focus — the selection event is the real Enter.
+        tid = event.data_table.id
+        if tid in ("keys", "stash"):
+            self.action_apply()
+        elif tid == "scrtable":
+            self.action_screen_set()
+        elif tid in ("apptable", "ledtable"):
+            self.action_app_toggle()
+        elif tid == "settable":
+            self.action_setting_edit()
+
+    def on_tabbed_content_tab_activated(self, _event) -> None:
+        tab = self.active_tab()
+        focus = {"packs": "#keys", "screens": "#scrtable", "apps": "#apptable", "settings": "#settable",
+                 "console": "#conboard"}[tab]
+        if tab == "screens":
+            self.refresh_screens()
+        elif tab == "apps":
+            self.refresh_apps()
+        elif tab == "settings":
+            self.refresh_settings()
+        self.call_after_refresh(self.query_one(focus).focus)
+
+    def action_tab(self, name: str) -> None:
+        self.query_one("#tabs", TabbedContent).active = name
 
     # ─── actions ──────────────────────────────────────────────────────────
 
@@ -735,6 +1204,17 @@ class LiveryApp(App):
         out = run_captured(fn, *args)
         self.call_from_thread(self.log_line, out)
         self.call_from_thread(self.refresh_all)
+
+    def quick(self, fn, *args) -> None:
+        """A fast command: run it now, show what it printed, redraw."""
+        self.log_line(run_captured(fn, *args))
+        self.refresh_all()
+
+    def need_pack(self) -> str | None:
+        name = self.selected_pack()
+        if not name:
+            self.log_line("pick a pack first (tab 1, arrows)")
+        return name
 
     def action_apply(self) -> None:
         name = self.selected_pack()
@@ -750,12 +1230,15 @@ class LiveryApp(App):
                           f"can't get the picture. Press L: it picks a free port and restarts the listener.")
         elif page and state == "free":
             self.log_line("warning: the listener is not running — the wallpaper page gets its picture from it. "
-                          "Press L to start it, then apply again.")
+                          "Press L to start it, then switch again.")
         self.run_job(f"apply {name}", livery.apply, name)
+
+    def action_refresh(self) -> None:
+        self.refresh_all()
 
     def action_mute(self) -> None:
         on = not self.packs().get("mute")
-        self.run_job(f"mute {'on' if on else 'off'}", livery.cmd_mute, ["on" if on else "off"])
+        self.run_job(f"sound {'off' if on else 'on'}", livery.cmd_mute, ["on" if on else "off"])
 
     def action_listener(self) -> None:
         def go():
@@ -783,32 +1266,30 @@ class LiveryApp(App):
                 if livery.port_owner(livery.LIVERY_PORT) == "livery":
                     print(f"listener answers on port {livery.LIVERY_PORT}")
                     return
-            print(f"error: the listener did not come up — its log: {livery.STATE / 'listen.log'} (press l)")
+            print(f"error: the listener did not come up — its log: {livery.STATE / 'listen.log'} (tab 5)")
         self.run_job("listener", go)
-
-    def action_console(self) -> None:
-        self.push_screen(ConsoleScreen(self.history))
 
     def action_help(self) -> None:
         self.push_screen(HelpScreen())
 
-    def action_refresh(self) -> None:
-        self.refresh_all()
-
     def action_set_key(self) -> None:
-        name = self.selected_pack()
+        name = self.need_pack()
         if not name:
             return
         slots = ", ".join(livery.hotkeys(self.packs()))
 
         def done(v):
             if v:
-                self.log_line(run_captured(livery.set_key, name, v))
-                self.refresh_all()
-        self.push_screen(Prompt(f"Hotkey for {name} ({slots}, or 'none' = stash):", livery.hotkeys(self.packs())[0]), done)
+                self.quick(livery.set_key, name, v)
+        self.push_screen(Prompt(f"Hotkey for {name} ({slots}, or 'none' = stash):", livery.hotkeys(self.packs())[0]),
+                         done)
+
+    def free_key_hint(self) -> str:
+        name = self.selected() or ""
+        return name.removeprefix(FREE) if name.startswith(FREE) else ""
 
     def ask_name(self, suggest: str, then) -> None:
-        """A pack name: letters, digits, - and _; one that isn't taken. Asks again on a bad one."""
+        """A pack name: letters, digits, - and _; one that isn't taken."""
         clean = "".join(c for c in suggest.lower() if c.isalnum() or c in "-_")[:20]
 
         def got(n):
@@ -822,17 +1303,14 @@ class LiveryApp(App):
                 self.log_line(f"error: there already is a pack called {n} — pick another name")
                 return
             then(n)
-        self.push_screen(Prompt("Pack name (letters, digits, - and _):", clean or "rain", clean, default=clean or None), got)
+        self.push_screen(Prompt("Pack name (letters, digits, - and _):", clean or "rain", clean,
+                                default=clean or None), got)
 
     def free_slots_hint(self) -> str:
         data = self.packs()
         used = {livery.canonical(p["key"]) for p in data["packs"].values() if p.get("key")}
         free = [k for k in livery.hotkeys(data) if k not in used]
         return ("free: " + ", ".join(free[:4])) if free else "all slots taken — the pack there goes to the stash"
-
-    def free_key_hint(self) -> str:
-        name = self.selected() or ""
-        return name.removeprefix(FREE) if name.startswith(FREE) else ""
 
     def action_add_workshop(self) -> None:
         key = self.free_key_hint()
@@ -849,11 +1327,12 @@ class LiveryApp(App):
             self.ask_name("", lambda n: got_name(n, item))
 
         def got_name(name, item):
-            self.push_screen(Prompt(f"Hotkey ({self.free_slots_hint()}; empty = stash):", key or "", key, default="none"),
+            self.push_screen(Prompt(f"Hotkey ({self.free_slots_hint()}; empty = stash):", key or "", key,
+                                    default="none"),
                              lambda k: k is not None and self.run_job(f"add {name}", livery.add, name, k, item or None))
 
-        self.push_screen(Prompt("Workshop id (empty = whatever is on the main monitor now):", "3401768495"),
-                         lambda v: got_id(v or ""))
+        self.push_screen(Prompt("Workshop id or Steam link (empty = whatever is on the main monitor now):",
+                                "3401768495"), lambda v: got_id(v or ""))
 
     def action_add_image(self) -> None:
         key = self.free_key_hint()
@@ -876,71 +1355,35 @@ class LiveryApp(App):
             self.ask_name(f.stem, lambda n: got_name(n, path))
 
         def got_name(name, path):
-            self.push_screen(Prompt(f"Hotkey ({self.free_slots_hint()}; empty = stash):", key or "", key, default="none"),
+            self.push_screen(Prompt(f"Hotkey ({self.free_slots_hint()}; empty = stash):", key or "", key,
+                                    default="none"),
                              lambda k: k is not None and self.run_job(f"add {name}", livery.add_media, name,
                                                                       livery.Path(path), k))
 
-        self.push_screen(Prompt("Path to the image or video (PNG/JPG/MP4/WEBM):", r"C:\Users\me\Downloads\wallpaper.png"), got_path)
+        self.push_screen(Prompt("Path to the picture or video (PNG/JPG/MP4/WEBM; Explorer: right-click, Copy as path):",
+                                r"C:\Users\me\Downloads\wallpaper.png"), got_path)
 
     def action_place(self) -> None:
-        name = self.need_pack()
-        if not name:
-            return
-
-        def got_file(screen, f):
-            if f:
-                f = f.strip().strip('"')
-                self.run_job(f"place {name} {screen}", livery.place, name, screen, None if f == "none" else f)
-
-        def got_screen(screen):
-            if screen:
-                self.push_screen(Prompt(f"What goes on {screen} for {name}? An image, a video, an .html page, "
-                                        "web:PATH (a web wallpaper) or a WE project — 'none' = the screen's default",
-                                        r"C:\path\to\file.png"), lambda f: got_file(screen, f))
-
-        self.push_screen(Choice(f"Which screen, for {name}?", [(s, s) for s in self.screen_names()]), got_screen)
+        """p on the packs tab: the screens tab, with this pack picked."""
+        name = self.selected_pack()
+        if name:
+            self._pack_sel = name
+        self.action_tab("screens")
 
     def action_edit_color(self) -> None:
-        name = self.selected_pack()
+        name = self.need_pack()
         if not name:
             return
 
         def done(v):
             if not v or "=" not in v:
+                if v:
+                    self.log_line("error: write it as role=#rrggbb, e.g. accent=#b5f4e7")
                 return
             k, val = (s.strip() for s in v.split("=", 1))
-            self.log_line(run_captured(livery.set_color, name, k, val))
-            self.refresh_all()
+            self.quick(livery.set_color, name, k, val)
         self.push_screen(Prompt("Color to change (accent/secondary/bg/text/dim/faint/led = #rrggbb):",
                                 "accent=#b5f4e7"), done)
-
-    # ─── everything else (the menu) ────────────────────────────────────────
-
-    def action_menu(self) -> None:
-        def run(a):
-            if a == "search":
-                self.action_command_palette()
-            elif a:
-                getattr(self, f"action_{a}")()
-        self.push_screen(MenuScreen(self.selected_pack()), run)
-
-    def quick(self, fn, *args) -> None:
-        """A fast command: run it now, show what it printed, redraw."""
-        self.log_line(run_captured(fn, *args))
-        self.refresh_all()
-
-    def need_pack(self) -> str | None:
-        name = self.selected_pack()
-        if not name:
-            self.log_line("pick a pack first (arrows)")
-        return name
-
-    def screen_names(self) -> list[str]:
-        try:
-            from liverylib.screens import displays, screen_map
-            return list(screen_map(self.packs(), displays()))
-        except Exception:
-            return ["main"]
 
     def action_engine(self) -> None:
         opts = [("windows", "Windows — pictures only, nothing to install"),
@@ -962,9 +1405,9 @@ class LiveryApp(App):
         name = self.need_pack()
         if not name:
             return
-        opts = [("all", "from every screen the pack fills (weighted by monitor size)"),
-                ("main", "from the main screen only"),
-                ("screen", "from what the main screen really shows now — press Win+D after picking")]
+        opts = [("all", "from every monitor the pack fills (weighted by monitor size)"),
+                ("main", "from the main monitor only"),
+                ("screen", "from what the main monitor really shows now — press Win+D after picking")]
         self.push_screen(Choice(f"Recompute the palette of {name}:", opts),
                          lambda v: v and self.run_job(f"palette {name} {v}", livery.cmd_palette, name, v))
 
@@ -972,13 +1415,12 @@ class LiveryApp(App):
         name = self.need_pack()
         if not name:
             return
-        opts = [(s, s) for s in livery.TRANSITIONS]
 
         def got_style(style):
             if style:
                 self.push_screen(Prompt(f"{style}: how long, in ms (0-5000)? Enter = 350", "350", default="350"),
                                  lambda ms: ms and ms.isdigit() and self.quick(livery.set_transition, name, style, int(ms)))
-        self.push_screen(Choice(f"How {name} fades in:", opts), got_style)
+        self.push_screen(Choice(f"How {name} fades in:", [(s, s) for s in livery.TRANSITIONS]), got_style)
 
     def action_bake(self) -> None:
         name = self.need_pack()
@@ -997,33 +1439,6 @@ class LiveryApp(App):
         name = self.need_pack()
         if name:
             self.run_job(f"poster {name} (show the desktop: Win+D)", livery.cmd_poster, name)
-
-    def action_screens(self) -> None:
-        self.log_line(run_captured(livery.cmd_screens, []))
-
-        def got_n(n):
-            if n and n.isdigit():
-                self.push_screen(Prompt(f"Name for display {n}:", "side"),
-                                 lambda nm: nm and self.quick(livery.cmd_screens, ["name", nm, n]))
-        self.push_screen(Prompt("Monitors are listed in the log. Name one? Its number (Esc = no):", "2"), got_n)
-
-    def action_apps(self) -> None:
-        from liverylib.apps import app_names, intensity
-        data = self.packs()
-        on = set(data.get("apps", []))
-        opts = [(f"toggle:{a}", f"{'● on ' if a in on else '○ off'}  {a}   (intensity {intensity(data, a)})")
-                for a in app_names()] + [("intensity", "change how much accent the apps take…")]
-
-        def picked(v):
-            if not v:
-                return
-            if v.startswith("toggle:"):
-                app = v.split(":", 1)[1]
-                self.run_job(f"apps {app}", livery.cmd_apps, ["off" if app in on else "on", app])
-            else:
-                self.push_screen(Prompt("Intensity 0-100, optionally an app (e.g. '15' or '18 vivaldi'):", "15"),
-                                 lambda s: s and self.quick(livery.cmd_apps, ["intensity", *s.split()]))
-        self.push_screen(Choice("Apps that follow the palette (Enter toggles):", opts), picked)
 
     def action_hotkeys(self) -> None:
         opts = [(f"preset:{p}", f"preset: {p}") for p in livery.PRESETS] + [
@@ -1065,14 +1480,13 @@ class LiveryApp(App):
         self.push_screen(Choice("Packs without a key press:", opts), picked)
 
     def action_remove(self) -> None:
-        name = self.selected_pack()
+        name = self.need_pack()
         if not name:
             return
 
         def done(v):
             if v == name:
-                self.log_line(run_captured(livery.remove, name))
-                self.refresh_all()
+                self.quick(livery.remove, name)
             elif v is not None:
                 self.log_line("not deleted (name didn't match)")
         self.push_screen(Prompt(f"Delete {name} FOR GOOD? Type its name to confirm "
@@ -1092,9 +1506,9 @@ def _guarded(name: str, fn):
 
 
 for _name, _fn in list(vars(LiveryApp).items()):
-    if callable(_fn) and (_name.startswith("action_") or _name in (
-            "refresh_all", "show_detail", "refresh_status", "follow_current", "on_data_table_row_highlighted",
-            "on_data_table_row_selected", "on_resize", "quick")):
+    if callable(_fn) and (_name.startswith(("action_", "refresh_", "on_data_table", "on_option_list",
+                                            "on_tabbed_content")) or _name in (
+            "show_detail", "follow_current", "on_resize", "quick", "fill_screen_table", "tail_listener")):
         setattr(LiveryApp, _name, _guarded(_name, _fn))
 
 

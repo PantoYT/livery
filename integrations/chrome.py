@@ -189,3 +189,9 @@ def selftest() -> int:
               and d["other"] == {"keep": True}, "color + user-color theme, the rest untouched")
     print(f"selftest: {ok}/{ok + fail} OK")
     return 0 if fail == 0 else 1
+
+
+def status(data: dict) -> tuple[bool, str]:
+    if profiles():
+        return True, "Chrome profiles found (colors apply when Chrome is closed)"
+    return False, "Chrome not found"

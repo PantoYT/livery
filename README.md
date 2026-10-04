@@ -34,7 +34,18 @@ Windows 10/11. No admin rights, no git, nothing to set up by hand:
    puts `livery` on your PATH, starts the hotkey listener at every logon, and asks a few
    questions (`livery setup`): which monitor, which wallpaper app, which hotkeys, and a
    picture for your first pack. Add `-Ffmpeg` to also get ffmpeg (videos, baking scenes).
+
+   Then it offers three extras, each `[y/N]` (Enter = no): **termwall** (the live stats
+   wallpaper, set as the default of your second monitor), **Vencord** (Discord) and
+   **Spicetify** (Spotify), each through its official installer. `-Termwall`, `-Vencord`,
+   `-Spicetify` or `-Yes` answer for you.
 3. **Use it**: open a new terminal and type `livery` (the board) or press your first hotkey.
+
+**The board** has five tabs, switched with the number keys: **1 packs** (make, switch,
+hotkeys, colors), **2 screens** (your monitors as Windows places them; pick a pack, then set
+what it shows on each monitor, or what a monitor shows whenever a pack says nothing),
+**3 apps** (Discord, Spotify, browsers, lights), **4 settings**, **5 console** (full output
+and the listener's log). Each tab lists its keys at the bottom; `ctrl+p` searches them all.
 
 **Uninstall**: in the livery folder, `powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall`
 gives every app its own colors back, removes the autostart and the PATH entry, and keeps your
@@ -54,8 +65,8 @@ that's set, else next to the code if a `packs.json` is there (portable), else
 ## Packs
 
 ```
-livery                                  the board (TUI): m menu, ? help, l console (full output
-                                        and the listener's log), L start/restart the listener
+livery                                  the board (TUI): tabs 1-5, ? help, ctrl+p search,
+                                        L start/restart the listener
 livery setup                            first run again: monitors, engine, hotkeys
 livery list                             packs, hotkeys, stash
 livery apply NAME [--dry-run]           switch
@@ -80,6 +91,9 @@ livery apps intensity 0-100 [NAME]      how much accent goes into an app's tint
 livery hotkeys [PRESET [N]]             list slots / N slots from ctrl-alt, ctrl-alt-numpad, fkeys
 livery hotkeys add COMBO | remove N     as many slots as you like
 livery hotkeys set N COMBO              any combo for slot N, e.g. ctrl+shift+f1
+livery screens main N | default SCREEN WHAT|none   the main monitor / a monitor's default
+livery leds [on|off NAME | wled HOST]   lights that follow the palette
+livery termwall [FOLDER|none]           where termwall lives
 livery mute [on|off]                    wallpaper sound in Wallpaper Engine / Lively
 livery port [N|auto]                    the listener's local port (default 9003)
 livery listen                           hotkey listener
@@ -253,9 +267,8 @@ it can't learn the token; the wallpaper reloads itself when the token changes.
 
 ## Roadmap
 
-- **browsers**: Chrome, Firefox and Vivaldi integrations;
-- **Workshop web wallpapers inside livery's page** (an iframe): instant switching for them too;
-- the board (TUI) and `livery image` still think in one main screen;
+- a signed Firefox extension (now: a temporary add-on, see Apps);
+- `livery image` still makes a pack for the main monitor only (other monitors: tab 2 / `livery place`);
 - **Linux**: integrate with pywal/wallust rather than compete; termwall needs distro logos.
 
 ## License

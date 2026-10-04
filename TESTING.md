@@ -28,14 +28,13 @@ The installer installs Python if missing, then asks:
 | termwall | Enter (skip) |
 | Color your RGB with OpenRGB? | `y` only if you use OpenRGB (see section 4) |
 | A picture for your first pack | path to an image (right-click → Copy as path) |
+| termwall / Vencord / Spicetify `[y/N]` | `y` for whatever you want to try (Enter = skip) |
 
 ## 2. Basics (priority)
 
 Open a **new** terminal and run `livery` to open the board.
 
-- **`?`** — how it works.
-- **`m`** — menu with all functions.
-- **`l`** — console: full output of everything, errors included, and the listener's log.
+- **`?`** — how it works. Tabs switch with **1–5**: packs, screens, apps, settings, console.
 - **`i`** — new pack from an image. Create 2–3 from different images.
 - **`a`** — new pack from a Wallpaper Engine wallpaper (Workshop ID, or Enter = current
   wallpaper).
@@ -44,7 +43,7 @@ Open a **new** terminal and run `livery` to open the board.
 
 Check:
 - wallpaper transition is smooth;
-- palette matches the wallpaper (if not: `m` → "Recompute the palette");
+- palette matches the wallpaper (if not: `c` on the pack);
 - hotkeys work after a reboot.
 
 ## 3. Discord and Spotify (optional)
@@ -53,7 +52,7 @@ Requirements:
 - **Discord:** [Vencord](https://vencord.dev)
 - **Spotify:** [Spicetify](https://spicetify.app)
 
-Board: **`m` → "Apps in the pack's colors"**, Enter toggles an app. Discord updates
+Board: tab **3 apps**, Enter toggles an app. Discord updates
 immediately; Spotify restarts once, then updates live. Disabling restores the app's
 default colors.
 
@@ -73,7 +72,14 @@ Expected: on pack switch, RAM, motherboard and fans take the palette's accent co
 
 - The status panel on the left says whether the **listener** runs. Not running, or "port
   used by another program": press **`L`**.
-- **`l`** shows what actually happened. Copy errors from there.
+- Tab **5 console** shows what actually happened. Copy errors from there.
+
+## Several monitors
+
+Tab **2 screens**: the monitors drawn as Windows places them. Pick a pack on the left, a
+monitor on the right, Enter: picture, video, Workshop wallpaper, web page or termwall.
+`d` sets what a monitor shows whenever a pack says nothing (termwall on the side monitor,
+say). Check that each pack puts the right thing on each monitor after a switch.
 - Wallpaper sound: **`M`** (or `livery mute on`).
 
 ## 5. Report

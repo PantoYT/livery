@@ -347,8 +347,18 @@ def cmd_screens(args: list[str]) -> None:
     if len(args) == 3 and args[0] == "name" and args[2].isdigit():
         data.setdefault("screens", {})[args[1]] = int(args[2])
         save_json(PACKS, validate(data))
+    elif len(args) >= 2 and args[0] == "default":
+        return screen_default(args[1], None if len(args) < 3 or args[2] == "none" else " ".join(args[2:]))
+    elif len(args) == 2 and args[0] == "main" and args[1].isdigit():
+        return set_main_screen(int(args[1]))
+    elif len(args) == 2 and args[0] == "forget":
+        return forget_screen(args[1])
+    elif args == ["identify"]:
+        from .screens import identify
+        identify()
+        return
     elif args:
-        sys.exit("usage: livery screens | livery screens name NAME N")
+        sys.exit("usage: livery screens [name NAME N | main N | default SCREEN WHAT|none | forget NAME | identify]")
     present = displays()
     by_n = {s["n"]: name for name, s in screen_map(data, present).items()}
     smap = screen_map(data, present)
@@ -361,39 +371,175 @@ def cmd_screens(args: list[str]) -> None:
               f"{'  primary' if d['primary'] else ''}   WE {s.get('we', '?')}  Lively {s.get('lively', '?')}")
 
 
+def resolve_content(spec: str, data: dict) -> tuple[str, str]:
+    """What a screen should show, from whatever the user typed -> (kind, path): a picture or
+    video file, an .html page, `web:PATH` (a web wallpaper inside livery's page), a Workshop id
+    or link, a wallpaper folder, or the word "termwall". A video for Wallpaper Engine's page
+    is converted to VP9 once (its browser plays no H.264)."""
+    s = spec.strip().strip('"').strip("'")
+    if not s:
+        raise ValueError("nothing given")
+    if s.lower() == "termwall":
+        page = termwall_dir() / "index.html"
+        if not page.exists():
+            raise ValueError(f"termwall not found ({page}) — get it from github.com/PantoYT/termwall "
+                             'and set "termwall" in packs.json, or run livery setup')
+        return "page", page.as_posix()
+    if "id=" in s and "steam" in s.lower():  # a pasted Workshop link
+        s = s.split("id=", 1)[1].split("&", 1)[0]
+    web = s.lower().startswith("web:")
+    if web:
+        s = s[4:].strip().strip('"')
+    if s.isdigit() or Path(s).is_dir():  # a Workshop id or a wallpaper folder
+        folder = Path(s) if Path(s).is_dir() else workshop_dir() / s
+        if not (folder / "project.json").exists():
+            raise ValueError(f"no Wallpaper Engine wallpaper {s} ({folder / 'project.json'} missing) — "
+                             "subscribe to it in Wallpaper Engine first")
+        meta = json.loads((folder / "project.json").read_text(encoding="utf-8"))
+        target = folder / meta.get("file", "")
+        typ = meta.get("type", "").lower()
+        if typ == "web" and target.is_file():
+            return "web", target.as_posix()
+        if typ == "video" and target.is_file():
+            s = str(target)  # a video wallpaper: handled like any video file below
+        else:
+            pkg = folder / "scene.pkg"
+            return "wallpaper", (pkg if pkg.exists() else target).as_posix()
+    f = Path(s)
+    if not f.is_file():
+        raise ValueError(f"no such file: {s}  (in Explorer: right-click the file, Copy as path)")
+    ext = f.suffix.lower()
+    if ext in IMAGE_EXTS:
+        return "image", f.as_posix()
+    if ext in VIDEO_EXTS:
+        if engine_of(data) == "we" and ext != ".webm":
+            import hashlib
+            out = media_root() / "videos" / f"{f.stem}-{hashlib.sha1(str(f).encode()).hexdigest()[:6]}.webm"
+            try:
+                if not out.exists():
+                    to_webm(f, out)
+            except BakeError as e:
+                raise ValueError(str(e)) from None
+            return "video", out.as_posix()
+        return "video", f.as_posix()
+    if ext in (".html", ".htm"):
+        return ("web" if web else "page"), f.as_posix()
+    if ext in (".pkg", ".json"):
+        return "wallpaper", f.as_posix()
+    raise ValueError(f"{f.name}: not a picture ({', '.join(IMAGE_EXTS)}), a video ({', '.join(VIDEO_EXTS)}), "
+                     "an .html page, a Workshop id or a wallpaper folder")
+
+
+def _screen_names(data: dict) -> list[str]:
+    from .screens import displays, screen_map
+    return list(screen_map(data, displays()))
+
+
 def place(name: str, screen: str, file: str | None) -> None:
-    """livery place PACK SCREEN FILE|none — what a pack shows on one screen. The kind comes from
-    the file: an image, a video, an .html page, or a WE project (project.json / scene.pkg)."""
+    """livery place PACK SCREEN WHAT|none — what a pack shows on one screen (resolve_content
+    lists what WHAT can be). none = the screen's default (nothing, when it has none)."""
     data = load_packs()
     p = data["packs"].get(name)
     if p is None:
-        sys.exit(f"no pack {name!r}")
+        sys.exit(f"no pack {name!r}; there are: {', '.join(data['packs'])}")
+    names = _screen_names(data)
+    if screen not in names:
+        sys.exit(f"no screen {screen!r}; there are: {', '.join(names)}")
+    kind = path = None
     if file is None:
+        if screen == "main":
+            sys.exit("the main screen always shows the pack's own wallpaper — give it something else instead")
         (p.get("screens") or {}).pop(screen, None)
         if not p.get("screens"):
             p.pop("screens", None)
     else:
-        web = file.lower().startswith("web:")  # web:PATH = a web wallpaper inside livery's page
-        f = Path(file[4:] if web else file)
-        ext = f.suffix.lower()
-        kind = ("image" if ext in IMAGE_EXTS else "video" if ext in VIDEO_EXTS else
-                ("web" if web else "page") if ext in (".html", ".htm") else
-                "wallpaper" if ext in (".pkg", ".json", ".mp4") else None)
-        if kind is None or not f.exists():
-            sys.exit(f"not an image, video, .html page (web:PATH = inside livery's page) or WE project: {file}")
+        try:
+            kind, path = resolve_content(file, data)
+        except ValueError as e:
+            sys.exit(f"error: {e}")
         if screen == "main":
             for k in ("image", "video", "web", "wallpaper", "page"):
                 p.pop(k, None)
-            p[kind] = f.as_posix()
+            p[kind] = path
         else:
-            p.setdefault("screens", {})[screen] = {kind: f.as_posix()}
+            p.setdefault("screens", {})[screen] = {kind: path}
     save_json(PACKS, validate(data))
-    print(f"{name} on {screen}: {file or 'left alone'}")
-    if file and screen != "main":
-        warn = clash(p["theme"], screen_pixels(kind, f.as_posix()))
+    print(f"{name} on {screen}: {f'{kind} {path}' if kind else 'the screen default'}")
+    if kind and screen != "main":
+        warn = clash(p["theme"], screen_pixels(kind, path))
         if warn:
             print(f"  warning: {screen} may clash with the palette: {warn}. `livery palette {name} all` computes "
                   "the palette from every screen instead.")
+    try:
+        if json.loads(config.CURRENT.read_text(encoding="utf-8")).get("pack") == name:
+            print("  it is the current pack — apply it again to see the change")
+    except (OSError, ValueError):
+        pass
+
+
+def screen_default(screen: str, what: str | None) -> None:
+    """livery screens default SCREEN WHAT|none — what a screen shows whenever a pack doesn't
+    say (termwall on the side monitor, say)."""
+    from .screens import displays, screen_map
+    data = load_packs()
+    smap = screen_map(data, displays())
+    if screen not in smap:
+        sys.exit(f"no screen {screen!r}; there are: {', '.join(smap)}")
+    if screen == "main":
+        sys.exit("the main screen shows each pack's own wallpaper — defaults are for the other screens")
+    screens = data.setdefault("screens", {})
+    old = screens.get(screen)
+    entry = dict(old) if isinstance(old, dict) else {"display": smap[screen]["n"]}
+    if what is None:
+        entry.pop("default", None)
+    else:
+        try:
+            kind, path = resolve_content(what, data)
+        except ValueError as e:
+            sys.exit(f"error: {e}")
+        entry["default"] = {kind: path}
+    # a bare display number when nothing else is left (displayN screens need no entry at all)
+    if set(entry) == {"display"}:
+        if screen.startswith("display") and screen[7:] == str(entry["display"]):
+            screens.pop(screen, None)
+        else:
+            screens[screen] = entry["display"]
+    else:
+        screens[screen] = entry
+    save_json(PACKS, validate(data))
+    shown_now = next(iter(entry["default"].items())) if entry.get("default") else None
+    print(f"{screen} default: {f'{shown_now[0]} {shown_now[1]}' if shown_now else 'nothing'}")
+
+
+def set_main_screen(n: int) -> None:
+    """livery screens main N — which display shows the packs' own wallpapers."""
+    from .screens import displays
+    data = load_packs()
+    present = [d["n"] for d in displays()]
+    if n not in present:
+        sys.exit(f"no display {n}; there are: {', '.join(map(str, present))}")
+    screens = data.setdefault("screens", {})
+    for name, v in list(screens.items()):  # a named screen on that display would be filled twice
+        if name != "main" and (v.get("display") if isinstance(v, dict) else v) == n:
+            sys.exit(f"display {n} is the screen {name!r} — forget it first: livery screens forget {name}")
+    screens["main"] = n
+    data["monitor"] = f"Monitor{n - 1}"
+    save_json(PACKS, validate(data))
+    print(f"main screen: display {n}")
+
+
+def forget_screen(name: str) -> None:
+    """livery screens forget NAME — drop a screen's name and default; packs' entries for it go too."""
+    data = load_packs()
+    if name == "main" or name not in (data.get("screens") or {}):
+        sys.exit(f"{name!r} is not a named screen")
+    data["screens"].pop(name)
+    for p in data["packs"].values():
+        (p.get("screens") or {}).pop(name, None)
+        if p.get("screens") == {}:
+            p.pop("screens")
+    save_json(PACKS, validate(data))
+    print(f"forgot screen {name}")
 
 
 def screen_pixels(kind: str, path: str) -> list | None:
@@ -552,3 +698,109 @@ def cmd_list() -> None:
         print("stash (`livery key NAME KEY` brings one back):")
         for n, p in stash:
             row(n, p, "")
+
+
+LED_BUILTIN = ("openrgb", "wled")
+
+
+def led_names() -> list[str]:
+    """Built-in LED drivers plus plugin files that have led() or set_color()."""
+    from .apps import load_plugin, plugin_names
+    out = list(LED_BUILTIN)
+    for name in plugin_names():
+        try:
+            mod = load_plugin(name)
+            # an app plugin (apply) may have its own set_color — that one isn't a light
+            if hasattr(mod, "led") or hasattr(mod, "set_color") and not hasattr(mod, "apply"):
+                out.append(name)
+        except Exception:
+            pass
+    return out
+
+
+def cmd_leds(args: list[str]) -> None:
+    """livery leds                     → which lights follow the palette
+       livery leds on|off NAME         → openrgb, wled or an LED plugin
+       livery leds wled HOST [BRI]     → the WLED strip's address (and brightness 1-255)
+       livery leds role NAME ROLE      → which palette color it shows (accent, secondary, ...)"""
+    data = load_packs()
+    on = data.setdefault("leds", [])
+    if not args:
+        for n in dict.fromkeys(list(LED_BUILTIN) + on):
+            role = (data.get("led_roles") or {}).get(n, "accent")
+            extra = f"  {data['wled'].get('host')}" if n == "wled" and data.get("wled") else ""
+            print(f"  {n:10} {'on ' if n in on else 'off'}  {role}{extra}")
+        return
+    if args[0] in ("on", "off") and len(args) == 2:
+        name = args[1]
+        if args[0] == "on":
+            if name == "wled" and not (data.get("wled") or {}).get("host"):
+                sys.exit("set the strip's address first: livery leds wled 192.168.x.y")
+            if name not in on:
+                on.append(name)
+        elif name in on:
+            on.remove(name)
+        save_json(PACKS, validate(data))
+        print(f"{name}: {args[0]}")
+        return
+    if args[0] == "wled" and len(args) in (2, 3):
+        w = data.setdefault("wled", {})
+        w["host"] = args[1]
+        if len(args) == 3:
+            w["bri"] = max(1, min(255, int(args[2])))
+        if "wled" not in on:
+            on.append("wled")
+        save_json(PACKS, validate(data))
+        print(f"wled: {w['host']}" + (f", brightness {w['bri']}" if w.get("bri") else ""))
+        return
+    if args[0] == "role" and len(args) == 3:
+        if args[2] not in LED_ROLES:
+            sys.exit(f"role is one of {', '.join(LED_ROLES)}")
+        data.setdefault("led_roles", {})[args[1]] = args[2]
+        save_json(PACKS, validate(data))
+        print(f"{args[1]} shows {args[2]}")
+        return
+    sys.exit("usage: livery leds [on|off NAME | wled HOST [BRI] | role NAME ROLE]")
+
+
+def cmd_termwall(args: list[str]) -> None:
+    """livery termwall [FOLDER|none] — where termwall lives (it gets the palette on every switch)."""
+    data = load_packs()
+    if not args:
+        tw = termwall_dir()
+        print(f"termwall: {tw}" + ("" if (tw / "index.html").exists() else "  (not found)"))
+        return
+    if args == ["--suggest"]:  # install.ps1: where a fresh termwall should go
+        try:
+            if engine_of(data) == "we" and we_exe().exists():
+                print(we_projects() / "termwall")  # inside WE's projects: WE plays it without a copy
+                return
+        except Exception:
+            pass
+        print(HOME / "termwall")
+        return
+    side = "--side" in args
+    args = [a for a in args if a != "--side"]
+    if args[0] == "none":
+        data.pop("termwall", None)
+    else:
+        folder = Path(" ".join(args).strip().strip('"'))
+        if folder.is_file():
+            folder = folder.parent
+        if not (folder / "index.html").exists():
+            sys.exit(f"error: no termwall in {folder} (index.html missing) — github.com/PantoYT/termwall")
+        data["termwall"] = folder.as_posix()
+    save_json(PACKS, validate(data))
+    print(f"termwall: {data.get('termwall', 'found automatically')}")
+    if side and args[0] != "none":  # install.ps1: termwall on the biggest other monitor, unless one has a default
+        from .screens import displays, screen_map
+        smap = screen_map(data, displays())
+        if any(isinstance(v, dict) and v.get("default") for v in (data.get("screens") or {}).values()):
+            print("  a monitor already has a default — left as it is")
+            return
+        dims = {d["n"]: d["w"] * d["h"] for d in displays()}
+        others = sorted((n for n in smap if n != "main"), key=lambda n: -dims.get(smap[n]["n"], 0))
+        if not others:
+            print("  one monitor only — put termwall on it per pack: livery place PACK main termwall")
+            return
+        screen_default(others[0], "termwall")

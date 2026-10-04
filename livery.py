@@ -9,7 +9,7 @@ Your setup (packs.json, state/) lives in LIVERY_HOME, else next to this file if 
 is there, else %APPDATA%/livery. Start from packs.example.json.
 
     livery setup                        first run: monitors, engine, hotkeys, a first pack
-    livery                              the pack board (TUI)
+    livery                              the board (TUI): tabs packs, screens, apps, settings, console
     livery list                         packs, hotkeys, stash
     livery apply NAME [--dry-run]       switch to a pack
     livery add NAME [KEY] [WORKSHOP_ID] pack from a Wallpaper Engine wallpaper
@@ -35,9 +35,13 @@ is there, else %APPDATA%/livery. Start from packs.example.json.
     livery engine PACK we|lively|windows|default   one pack's own engine (a WE scene with "we"
                                         plays live in WE even when the rest runs on Lively)
     livery screens [name NAME N]        the monitors, their names, every engine's number
-    livery place PACK SCREEN FILE|none  what a pack shows on a screen: image, video, .html page,
-                                        web:PATH (a web wallpaper inside livery's page) or a WE
-                                        project; none = the screen's default. Warns on a clash
+    livery screens main N               which display shows the packs' own wallpapers
+    livery screens default SCREEN WHAT|none   what a screen shows when a pack doesn't say
+    livery screens forget NAME | identify     drop a screen name / show each monitor's number
+    livery place PACK SCREEN WHAT|none  what a pack shows on a screen: a picture or video file, an
+                                        .html page, web:PATH (a web wallpaper inside livery's page),
+                                        a Workshop id or link, or "termwall"; none = the screen's
+                                        default. Warns when its colors clash with the palette
     livery palette PACK [all|main|screen]  recompute the palette from every screen the pack fills
                                         (weighted by monitor area), the main one, or what the main
                                         screen really shows now (when a preview lies)
@@ -46,6 +50,8 @@ is there, else %APPDATA%/livery. Start from packs.example.json.
     livery hotkeys [PRESET [N]]         show slots / N slots from a preset: ctrl-alt, ctrl-alt-numpad, fkeys
     livery hotkeys set N COMBO          set slot N to any combo, e.g. ctrl+shift+f1 (count+1 adds one)
     livery hotkeys add COMBO | remove N as many slots as you like; a removed slot's pack goes to the stash
+    livery termwall [FOLDER|none]       where termwall lives (it follows the palette)
+    livery leds [on|off NAME | wled HOST [BRI] | role NAME ROLE]   lights that follow the palette
     livery mute [on|off]                wallpaper sound (Wallpaper Engine / Lively); on = stays muted
     livery port [N|auto]                the listener's local port (default 9003); auto = a free one
     livery listen                       hotkey listener (install.ps1 starts it at logon)
@@ -489,8 +495,30 @@ def selftest() -> int:
         check(json.loads((td / "packs.json.bak").read_text(encoding="utf-8")) == {"v": 1},
               "packs.json keeps the previous version as packs.json.bak")
 
+    with tempfile.TemporaryDirectory() as td:
+        pic = Path(td) / "a.png"
+        pic.write_bytes(b"\x89PNG")
+        d0 = {"engine": "windows", "packs": {}}
+        check(resolve_content(f'"{pic}"', d0) == ("image", pic.as_posix()), "content: a quoted picture path")
+        page = Path(td) / "index.html"
+        page.write_text("<p>", encoding="utf-8")
+        check(resolve_content(str(page), d0)[0] == "page" and resolve_content(f"web:{page}", d0)[0] == "web",
+              "content: an .html page, or web: for inside livery's page")
+        raises(lambda: resolve_content(str(Path(td) / "nope.png"), d0), "content: a missing file is refused")
+        raises(lambda: resolve_content("WE project", d0), "content: an option's name typed as a path is refused")
+        saved_tw = os.environ.get("LIVERY_TERMWALL")
+        os.environ["LIVERY_TERMWALL"] = str(Path(td) / "no-termwall")
+        raises(lambda: resolve_content("termwall", d0), "content: termwall without termwall is refused")
+        (Path(td) / "no-termwall").mkdir()
+        (Path(td) / "no-termwall" / "index.html").write_text("<p>", encoding="utf-8")
+        check(resolve_content("termwall", d0)[0] == "page", "content: the word termwall")
+        if saved_tw is None:
+            os.environ.pop("LIVERY_TERMWALL")
+        else:
+            os.environ["LIVERY_TERMWALL"] = saved_tw
+
     from liverylib.screens import positions
-    two = [{"n": 1, "rect": (2560, 0, 4480, 1080)}, {"n": 2, "rect": (0, 0, 2560, 1440)}]
+    two =[{"n": 1, "rect": (2560, 0, 4480, 1080)}, {"n": 2, "rect": (0, 0, 2560, 1440)}]
     check(positions(two) == {1: "right", 2: "left"}, "monitor positions from the layout")
     check(positions(two[:1]) == {1: "only"}, "one monitor")
     print(f"selftest: {ok}/{ok + fail} OK")
@@ -568,6 +596,10 @@ def main(argv: list[str]) -> int:
         listen()
     elif cmd == "restart":
         cmd_restart(rest)
+    elif cmd == "termwall":
+        cmd_termwall(rest)
+    elif cmd == "leds":
+        cmd_leds(rest)
     elif cmd == "mute":
         cmd_mute(rest)
     elif cmd == "port":

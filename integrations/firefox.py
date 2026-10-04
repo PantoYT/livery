@@ -49,3 +49,7 @@ def off(data: dict) -> str:
 
 def payload(theme: dict, data: dict) -> dict:
     return firefox_colors(theme, intensity(data, "firefox"))
+
+
+def status(data: dict) -> tuple[bool, str]:
+    return True, "needs livery's extension loaded in Firefox (see README: Apps)"

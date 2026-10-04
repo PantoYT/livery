@@ -136,3 +136,9 @@ def off(data: dict) -> str:
 
 def payload(theme: dict, data: dict) -> dict:
     return spotify_colors(theme)
+
+
+def status(data: dict) -> tuple[bool, str]:
+    if spicetify_exe() is not None:
+        return True, "Spicetify found"
+    return False, "needs Spicetify (spicetify.app) — install.ps1 -Spicetify installs it"

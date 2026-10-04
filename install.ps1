@@ -10,8 +10,17 @@
 #     powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall  (keeps your packs; add
 #                                                     -RemoveSettings to delete them too)
 
+#     Extras it asks about (y/N), or installs straight away with a switch:
+#     -Termwall   termwall, the live system-stats wallpaper (github.com/PantoYT/termwall)
+#     -Vencord    Vencord, so Discord can follow the palette (vencord.dev)
+#     -Spicetify  Spicetify, so Spotify can follow the palette (spicetify.app)
+
 param(
     [switch]$Ffmpeg,          # also install ffmpeg (videos, baking scenes)
+    [switch]$Termwall,        # install termwall without asking
+    [switch]$Vencord,         # install Vencord without asking
+    [switch]$Spicetify,       # install Spicetify without asking
+    [switch]$Yes,             # answer yes to every extra
     [switch]$NoAutostart,     # don't start the listener at logon
     [switch]$Uninstall,       # undo everything this script did
     [switch]$RemoveSettings   # with -Uninstall: also delete packs.json and state (your packs)
@@ -91,6 +100,66 @@ function Install-Ffmpeg {
     Say "ffmpeg: $($bin.FullName)"
 }
 
+function Ask($question, [bool]$forced) {
+    # y/N: Enter = no. A switch (or -Yes) answers for you; without a console the answer is no.
+    if ($forced -or $Yes) { return $true }
+    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected) { return $false }
+    $a = Read-Host "livery: $question [y/N]"
+    return ($a -match '^\s*(y|yes|t|tak)\s*$')
+}
+
+function Register-Logon($name, $exe, $arguments, $dir) {
+    $me = "$env:USERDOMAIN\$env:USERNAME"
+    $act = New-ScheduledTaskAction -Execute $exe -Argument $arguments -WorkingDirectory $dir
+    $trg = New-ScheduledTaskTrigger -AtLogOn -User $me
+    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+    $prn = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
+    Register-ScheduledTask -TaskName $name -Action $act -Trigger $trg -Settings $set -Principal $prn -Force | Out-Null
+    Start-ScheduledTask -TaskName $name
+}
+
+function Install-Termwall($py, $code) {
+    $dest = (& $py (Join-Path $code 'livery.py') termwall --suggest).Trim()
+    if (Test-Path (Join-Path $dest 'termwall_api.py')) {
+        Say "termwall: already in $dest"
+    } else {
+        Say "termwall: downloading to $dest ..."
+        $zip = Join-Path $env:TEMP 'termwall-main.zip'
+        Invoke-WebRequest 'https://github.com/PantoYT/termwall/archive/refs/heads/main.zip' -OutFile $zip -UseBasicParsing
+        $tmp = Join-Path $env:TEMP 'termwall-main'
+        if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+        Expand-Archive $zip -DestinationPath $tmp
+        New-Item -ItemType Directory -Force $dest | Out-Null
+        Copy-Item (Join-Path $tmp 'termwall-main\*') $dest -Recurse -Force
+    }
+    & $py -m pip install --user --upgrade --quiet --disable-pip-version-check psutil
+    if ($LASTEXITCODE -ne 0) { Warn 'pip could not install psutil - termwall will show no stats'; return }
+    $pyw = & $py -c "import os, sys; print(os.path.join(os.path.dirname(sys.executable), 'pythonw.exe'))"
+    Register-Logon 'termwall api' $pyw ('"' + (Join-Path $dest 'termwall_api.py') + '"') $dest
+    Say 'termwall: its stats server starts at logon, running now'
+    & $py (Join-Path $code 'livery.py') termwall $dest --side
+}
+
+function Install-Vencord {
+    $exe = Join-Path $env:TEMP 'VencordInstallerCli.exe'
+    Say 'Vencord: downloading the official installer (github.com/Vencord/Installer)...'
+    Invoke-WebRequest 'https://github.com/Vencord/Installer/releases/latest/download/VencordInstallerCli.exe' -OutFile $exe -UseBasicParsing
+    Say 'Vencord: installing into Discord (Discord restarts)...'
+    & $exe --install --branch auto
+    if ($LASTEXITCODE -ne 0) { Warn 'the Vencord installer reported an error - run it by hand from vencord.dev'; return $false }
+    return $true
+}
+
+function Install-Spicetify {
+    if (Get-Command spicetify -ErrorAction SilentlyContinue) { Say 'Spicetify: already there'; return $true }
+    if (Test-Path (Join-Path $env:LOCALAPPDATA 'spicetify\spicetify.exe')) { Say 'Spicetify: already there'; return $true }
+    Say 'Spicetify: running its official installer (spicetify.app). It asks about its Marketplace - your choice.'
+    Say 'Spicetify works with Spotify from spotify.com, not the Microsoft Store version.'
+    Invoke-Expression (Invoke-WebRequest 'https://raw.githubusercontent.com/spicetify/cli/main/install.ps1' -UseBasicParsing).Content
+    Refresh-Path
+    return [bool]((Get-Command spicetify -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:LOCALAPPDATA 'spicetify\spicetify.exe')))
+}
+
 # --- uninstall ---------------------------------------------------------------------------------
 if ($Uninstall) {
     $code = $PSScriptRoot
@@ -105,6 +174,11 @@ if ($Uninstall) {
         Stop-ScheduledTask -TaskName 'livery listener' -ErrorAction SilentlyContinue
         Unregister-ScheduledTask -TaskName 'livery listener' -Confirm:$false
         Say 'autostart removed'
+    }
+    if (Get-ScheduledTask -TaskName 'termwall api' -ErrorAction SilentlyContinue) {
+        Stop-ScheduledTask -TaskName 'termwall api' -ErrorAction SilentlyContinue
+        Unregister-ScheduledTask -TaskName 'termwall api' -Confirm:$false
+        Say 'termwall autostart removed (its folder stays)'
     }
     Get-CimInstance Win32_Process -Filter "Name like 'python%'" |
         Where-Object { $_.CommandLine -match 'livery\.py' -and $_.CommandLine -match 'listen' } |
@@ -160,16 +234,23 @@ Say 'the `livery` command works in new terminal windows'
 # --- settings --------------------------------------------------------------------------------
 & $py (Join-Path $code 'livery.py') setup
 
+# --- extras: each one is optional, Enter = no ------------------------------------------------
+$lv = Join-Path $code 'livery.py'
+Write-Host ''
+if (Ask 'termwall - a live system-stats wallpaper for a second monitor, in the pack''s colors?' $Termwall) {
+    try { Install-Termwall $py $code } catch { Warn "termwall: $_" }
+}
+if (Ask 'Vencord - Discord in the pack''s colors? (modifies your Discord install)' $Vencord) {
+    try { if (Install-Vencord) { & $py $lv apps on discord } } catch { Warn "Vencord: $_" }
+}
+if (Ask 'Spicetify - Spotify in the pack''s colors? (modifies your Spotify install)' $Spicetify) {
+    try { if (Install-Spicetify) { & $py $lv apps on spotify } } catch { Warn "Spicetify: $_" }
+}
+
 # --- start the listener at logon (a Task Scheduler task starts at once; the Startup folder can lag minutes)
 if (-not $NoAutostart) {
     $pyw = & $py -c "import os, sys; print(os.path.join(os.path.dirname(sys.executable), 'pythonw.exe'))"
-    $me = "$env:USERDOMAIN\$env:USERNAME"
-    $act = New-ScheduledTaskAction -Execute $pyw -Argument ('"' + (Join-Path $code 'livery.py') + '" listen') -WorkingDirectory $code
-    $trg = New-ScheduledTaskTrigger -AtLogOn -User $me
-    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
-    $prn = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
-    Register-ScheduledTask -TaskName 'livery listener' -Action $act -Trigger $trg -Settings $set -Principal $prn -Force | Out-Null
-    Start-ScheduledTask -TaskName 'livery listener'
+    Register-Logon 'livery listener' $pyw ('"' + $lv + '" listen') $code
     Say 'listener: starts at logon, running now (hotkeys work)'
 }
 

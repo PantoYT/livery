@@ -193,3 +193,9 @@ def selftest() -> int:
           "intensity: 100 = the full accent, lower = softer")
     print(f"selftest: {ok}/{ok + fail} OK")
     return 0 if fail == 0 else 1
+
+
+def status(data: dict) -> tuple[bool, str]:
+    if vivaldi_dirs(data):
+        return True, "Vivaldi found"
+    return False, "Vivaldi not found (per-user install, or set \"vivaldi_dir\")"

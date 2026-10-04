@@ -809,10 +809,10 @@ def cmd_termwall(args: list[str]) -> None:
 
 
 def termwall_look(args: list[str]) -> None:
-    """livery termwall look PACK|all [layout=board] [clock=segments] [bars=dots] [rotate=20] | none
+    """livery termwall look PACK|all [layout=board] [bars=dots] [rotate=20] | none
     — one pack's own termwall look, or the look of every pack without one (termwall.json)."""
     if not args:
-        sys.exit("usage: livery termwall look PACK|all key=value ... (layout, clock, bars; rotate for all) | none")
+        sys.exit("usage: livery termwall look PACK|all key=value ... (layout, bars; rotate for all) | none")
     data = load_packs()
     target, rest = args[0], args[1:]
     wants: dict = {}
@@ -821,7 +821,7 @@ def termwall_look(args: list[str]) -> None:
         if a == "none":
             continue
         if not sep or (k not in TERMWALL_LOOKS and not (k == "rotate" and target == "all")):
-            sys.exit(f"error: {a!r} — use layout=..., clock=..., bars=...{' or rotate=MIN' if target == 'all' else ''}")
+            sys.exit(f"error: {a!r} — use layout=..., bars=...{' or rotate=MIN' if target == 'all' else ''}")
         if k == "rotate":
             if not v.isdigit() or int(v) > 1440:
                 sys.exit("error: rotate is minutes, 0-1440")

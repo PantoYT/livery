@@ -369,7 +369,7 @@ ACTIONS = [
     ("bake", "Bake a WE scene into a loop / play it live again"),
     ("poster", "Re-grab a WE scene's poster frame"),
     ("remove", "Delete the pack for good"),
-    ("termwall_look", "termwall's look for this pack: layout, clock, bars"),
+    ("termwall_look", "termwall's look for this pack: layout, bars"),
     ("screen_default", "What a monitor shows when a pack says nothing (e.g. termwall)"),
     ("screen_name", "Name a monitor"),
     ("screen_main", "Which monitor shows the packs"),
@@ -1499,14 +1499,12 @@ class LiveryApp(App):
             cur = json.loads((tw / "termwall.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             cur = {}
-        return " · ".join(f"{k} {cur[k]}" for k in ("layout", "clock", "bars", "rotate") if k in cur) or "defaults"
+        return " · ".join(f"{k} {cur[k]}" for k in ("layout", "bars", "rotate") if k in cur) or "defaults"
 
     def ask_look(self, who: str, target: str, rotate: bool = False) -> None:
-        """layout → clock → bars (→ rotation), each with "keep" — then one CLI call."""
+        """layout → bars (→ rotation), each with "keep" — then one CLI call."""
         steps = [("layout", "Layout", [("fetch", "fetch: the fastfetch screen"), ("board", "board: boxes, like btop"),
                                        ("minimal", "minimal: a big clock and one line")]),
-                 ("clock", "Clock", [("blocks", "blocks: solid pixel digits"), ("segments", "segments: seven-segment"),
-                                     ("text", "text: a thin font")]),
                  ("bars", "Bars", [(b, b) for b in livery.TERMWALL_LOOKS["bars"]])]
         if rotate:
             steps.append(("rotate", "Change the layout by itself", [("0", "never"), ("10", "every 10 minutes"),

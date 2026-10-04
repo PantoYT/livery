@@ -186,8 +186,8 @@ second monitor. By hand: download it, `pip install psutil`, start `termwall-api.
 logon, then `livery termwall C:/path/to/termwall` and `livery screens default SCREEN termwall`
 (or tab 2 in the board, `d` on the monitor).
 
-**Its look per pack:** termwall has three layouts (fetch, board, minimal), three clocks and
-four bar styles. `livery termwall look PACK layout=minimal clock=segments` gives a pack its
+**Its look per pack:** termwall has three layouts (fetch, board, minimal) and four bar
+styles. `livery termwall look PACK layout=minimal bars=dots` gives a pack its
 own; `livery termwall look all rotate=30` sets the rest (here: a different layout every
 30 minutes). In the board: `w` on a pack, or the settings tab.
 

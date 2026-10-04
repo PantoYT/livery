@@ -236,6 +236,9 @@ def termwall_dir() -> Path:
     sibling = HERE.parent / "termwall"
     if (sibling / "termwall_api.py").exists():
         return sibling
+    installed = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "termwall"  # its installer / winget
+    if (installed / "termwall_api.py").exists():
+        return installed
     try:
         we = we_exe().parent / "projects" / "myprojects" / "termwall"
         if (we / "termwall_api.py").exists():  # a junction to the repo; a plain WE copy has no API

@@ -127,6 +127,14 @@ def setup(args: list[str]) -> None:
     tw = termwall_dir()
     if (tw / "termwall_api.py").exists():
         print(f"\ntermwall: found in {tw} — it follows the palette")
+        others = [d for d in present if d["n"] != main_n]
+        has_default = any(isinstance(v, dict) and v.get("default") for v in (data.get("screens") or {}).values())
+        if others and not has_default:
+            side = max(others, key=lambda d: d["w"] * d["h"])
+            if ask(f"Show termwall on monitor {side['n']} whenever a pack doesn't say? (y/n)", "y").lower().startswith("y"):
+                entry = {"display": side["n"], "default": {"page": (tw / "index.html").as_posix()}}
+                data.setdefault("screens", {})["side"] = entry
+                print(f"  monitor {side['n']} is now 'side' and shows termwall by default")
     else:
         p = ask_path("\ntermwall (github.com/PantoYT/termwall) — where is its folder? Only if you use it",
                      "termwall_api.py")
@@ -148,6 +156,20 @@ def setup(args: list[str]) -> None:
         leds.append("openrgb")
     elif want.startswith("n") and "openrgb" in leds:
         leds.remove("openrgb")
+
+    # 7. apps whose mods are installed (Vencord, Spicetify): offer to color them
+    try:
+        from .apps import app_names, load_plugin
+        apps = data.setdefault("apps", [])
+        for app in ("discord", "spotify"):
+            if app in app_names() and app not in apps and hasattr(load_plugin(app), "status") \
+                    and load_plugin(app).status(data)[0]:
+                label = {"discord": "Discord (Vencord found)", "spotify": "Spotify (Spicetify found)"}[app]
+                if ask(f"\nColor {label} with each pack? (y/n)", "y").lower().startswith("y"):
+                    apps.append(app)
+                    print("  on — the first pack switch applies it")
+    except Exception as e:
+        print(f"  (apps skipped: {e})")
 
     if engine in ("we", "lively"):
         m = ask("\nMute wallpaper sound? (y/n)", "y" if data.get("mute") else "n").lower()
@@ -177,3 +199,14 @@ def setup(args: list[str]) -> None:
           " (press ? there for help)")
     print("  · livery listen      the hotkeys (install.ps1 sets it to start at logon)")
     print("  · livery mute on     silence Wallpaper Engine / Lively wallpapers")
+
+    # 9. the listener: started now when the logon task exists and nothing runs yet
+    try:
+        import subprocess
+        from .listener import TASK, listener_pids, start_listener
+        has_task = subprocess.run(["schtasks", "/query", "/tn", TASK], capture_output=True,
+                                  creationflags=0x08000000).returncode == 0
+        if has_task and not listener_pids():
+            print("\n" + start_listener())
+    except Exception as e:
+        print(f"  (start the listener yourself: livery restart — {e})")

@@ -58,6 +58,8 @@ is there, else %APPDATA%/livery. Start from packs.example.json.
     livery port [N|auto]                the listener's local port (default 9003); auto = a free one
     livery listen                       hotkey listener (install.ps1 starts it at logon)
     livery restart                      stop every running listener and start one
+    livery stop                         stop this setup's listener
+    livery autostart on|off             the listener at logon (a Task Scheduler task)
     livery version                      this version and where code and settings live
     livery update FILE.zip              update from a newer livery ZIP (settings stay); without a
                                         file: the newest GitHub release, once the repo is public
@@ -575,7 +577,7 @@ def main(argv: list[str]) -> int:
         from liverylib.setup import setup
         setup(rest)
         return 0
-    if cmd not in ("selftest", "version", "update") and not PACKS.exists():
+    if cmd not in ("selftest", "version", "update", "autostart", "stop") and not PACKS.exists():
         print(f"livery isn't set up yet (no {PACKS}) — run: livery setup")
         return 1
     if cmd == "list":
@@ -627,6 +629,10 @@ def main(argv: list[str]) -> int:
     elif cmd == "update":
         from liverylib.update import cmd_update
         cmd_update(rest)
+    elif cmd == "autostart":
+        cmd_autostart(rest)
+    elif cmd == "stop":
+        cmd_stop(rest)
     elif cmd == "restart":
         cmd_restart(rest)
     elif cmd == "termwall":

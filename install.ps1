@@ -28,23 +28,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is 10x slower with the bar
-function Say($m) { Write-Host "livery: $m" -ForegroundColor Cyan }
-function Warn($m) { Write-Host "livery: $m" -ForegroundColor Yellow }
-
-function Refresh-Path {
-    $env:Path = [Environment]::GetEnvironmentVariable('Path', 'User') + ';' +
-                [Environment]::GetEnvironmentVariable('Path', 'Machine')
-}
-
-function Add-UserPath($dir) {
-    $cur = [Environment]::GetEnvironmentVariable('Path', 'User')
-    if (-not $cur) { $cur = '' }
-    if (($cur -split ';') -notcontains $dir) {
-        [Environment]::SetEnvironmentVariable('Path', ($cur.TrimEnd(';') + ';' + $dir).TrimStart(';'), 'User')
-    }
-    Refresh-Path
-}
-
+. (Join-Path $PSScriptRoot 'tools\extras.ps1')   # Say, Warn, PATH helpers, the extras
 function Find-Python {
     # "python" can be the Microsoft Store stub that only opens the Store - check it really runs
     foreach ($c in 'py', 'python', 'python3') {
@@ -81,25 +65,6 @@ function Install-Python {
     Refresh-Path
 }
 
-function Install-Ffmpeg {
-    if (Get-Command ffmpeg -ErrorAction SilentlyContinue) { Say 'ffmpeg: already there'; return }
-    if (Get-Command winget -ErrorAction SilentlyContinue) {
-        Say 'installing ffmpeg with winget...'
-        winget install --id Gyan.FFmpeg -e --silent --accept-package-agreements --accept-source-agreements
-        Refresh-Path
-        return
-    }
-    Say 'no winget - getting a ready-made ffmpeg build (gyan.dev)...'
-    $zip = Join-Path $env:TEMP 'ffmpeg-release-essentials.zip'
-    Invoke-WebRequest 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile $zip -UseBasicParsing
-    $dest = Join-Path $env:LOCALAPPDATA 'Programs\ffmpeg'
-    if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
-    Expand-Archive $zip -DestinationPath $dest
-    $bin = Get-ChildItem $dest -Recurse -Filter ffmpeg.exe | Select-Object -First 1
-    Add-UserPath $bin.DirectoryName
-    Say "ffmpeg: $($bin.FullName)"
-}
-
 function Ask($question, [bool]$forced) {
     # y/N: Enter = no. A switch (or -Yes) answers for you; without a console the answer is no.
     if ($forced -or $Yes) { return $true }
@@ -116,48 +81,6 @@ function Register-Logon($name, $exe, $arguments, $dir) {
     $prn = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $name -Action $act -Trigger $trg -Settings $set -Principal $prn -Force | Out-Null
     Start-ScheduledTask -TaskName $name
-}
-
-function Install-Termwall($py, $code) {
-    $dest = (& $py (Join-Path $code 'livery.py') termwall --suggest).Trim()
-    if (Test-Path (Join-Path $dest 'termwall_api.py')) {
-        Say "termwall: already in $dest"
-    } else {
-        Say "termwall: downloading to $dest ..."
-        $zip = Join-Path $env:TEMP 'termwall-main.zip'
-        Invoke-WebRequest 'https://github.com/PantoYT/termwall/archive/refs/heads/main.zip' -OutFile $zip -UseBasicParsing
-        $tmp = Join-Path $env:TEMP 'termwall-main'
-        if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
-        Expand-Archive $zip -DestinationPath $tmp
-        New-Item -ItemType Directory -Force $dest | Out-Null
-        Copy-Item (Join-Path $tmp 'termwall-main\*') $dest -Recurse -Force
-    }
-    & $py -m pip install --user --upgrade --quiet --disable-pip-version-check psutil
-    if ($LASTEXITCODE -ne 0) { Warn 'pip could not install psutil - termwall will show no stats'; return }
-    $pyw = & $py -c "import os, sys; print(os.path.join(os.path.dirname(sys.executable), 'pythonw.exe'))"
-    Register-Logon 'termwall api' $pyw ('"' + (Join-Path $dest 'termwall_api.py') + '"') $dest
-    Say 'termwall: its stats server starts at logon, running now'
-    & $py (Join-Path $code 'livery.py') termwall $dest --side
-}
-
-function Install-Vencord {
-    $exe = Join-Path $env:TEMP 'VencordInstallerCli.exe'
-    Say 'Vencord: downloading the official installer (github.com/Vencord/Installer)...'
-    Invoke-WebRequest 'https://github.com/Vencord/Installer/releases/latest/download/VencordInstallerCli.exe' -OutFile $exe -UseBasicParsing
-    Say 'Vencord: installing into Discord (Discord restarts)...'
-    & $exe --install --branch auto
-    if ($LASTEXITCODE -ne 0) { Warn 'the Vencord installer reported an error - run it by hand from vencord.dev'; return $false }
-    return $true
-}
-
-function Install-Spicetify {
-    if (Get-Command spicetify -ErrorAction SilentlyContinue) { Say 'Spicetify: already there'; return $true }
-    if (Test-Path (Join-Path $env:LOCALAPPDATA 'spicetify\spicetify.exe')) { Say 'Spicetify: already there'; return $true }
-    Say 'Spicetify: running its official installer (spicetify.app). It asks about its Marketplace - your choice.'
-    Say 'Spicetify works with Spotify from spotify.com, not the Microsoft Store version.'
-    Invoke-Expression (Invoke-WebRequest 'https://raw.githubusercontent.com/spicetify/cli/main/install.ps1' -UseBasicParsing).Content
-    Refresh-Path
-    return [bool]((Get-Command spicetify -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $env:LOCALAPPDATA 'spicetify\spicetify.exe')))
 }
 
 # --- uninstall ---------------------------------------------------------------------------------
@@ -244,6 +167,20 @@ Get-CimInstance Win32_Process -Filter "Name like 'python%'" |
 Add-UserPath $code
 Say 'the `livery` command works in new terminal windows'
 
+# --- extras: each one is optional, Enter = no (setup below then offers to use what's there) -
+$lv = Join-Path $code 'livery.py'
+$setUpBefore = Test-Path ((& $py -c "import sys; sys.path.insert(0, r'$code'); from liverylib.config import PACKS; print(PACKS)").Trim())
+Write-Host ''
+if (Ask 'termwall - a live system-stats wallpaper for a second monitor, in the pack''s colors?' $Termwall) {
+    try { if ((Install-Termwall) -and $setUpBefore) { & $py $lv termwall (Join-Path $env:LOCALAPPDATA 'Programs\termwall') --side } } catch { Warn "termwall: $_" }
+}
+if (Ask 'Vencord - Discord in the pack''s colors? (modifies your Discord install)' $Vencord) {
+    try { if ((Install-Vencord) -and $setUpBefore) { & $py $lv apps on discord } } catch { Warn "Vencord: $_" }
+}
+if (Ask 'Spicetify - Spotify in the pack''s colors? (modifies your Spotify install)' $Spicetify) {
+    try { if ((Install-Spicetify) -and $setUpBefore) { & $py $lv apps on spotify } } catch { Warn "Spicetify: $_" }
+}
+
 # --- settings: the questions on a first install; an update keeps them unless you want them again
 $settings = (& $py -c "import sys; sys.path.insert(0, r'$code'); from liverylib.config import PACKS; print(PACKS)").Trim()
 $version = (Get-Content (Join-Path $code 'VERSION') -ErrorAction SilentlyContinue | Select-Object -First 1)
@@ -252,19 +189,6 @@ if (Test-Path $settings) {
     if (Ask 'Ask the setup questions again (monitors, engine, hotkeys)?' $false) { & $py (Join-Path $code 'livery.py') setup }
 } else {
     & $py (Join-Path $code 'livery.py') setup
-}
-
-# --- extras: each one is optional, Enter = no ------------------------------------------------
-$lv = Join-Path $code 'livery.py'
-Write-Host ''
-if (Ask 'termwall - a live system-stats wallpaper for a second monitor, in the pack''s colors?' $Termwall) {
-    try { Install-Termwall $py $code } catch { Warn "termwall: $_" }
-}
-if (Ask 'Vencord - Discord in the pack''s colors? (modifies your Discord install)' $Vencord) {
-    try { if (Install-Vencord) { & $py $lv apps on discord } } catch { Warn "Vencord: $_" }
-}
-if (Ask 'Spicetify - Spotify in the pack''s colors? (modifies your Spotify install)' $Spicetify) {
-    try { if (Install-Spicetify) { & $py $lv apps on spotify } } catch { Warn "Spicetify: $_" }
 }
 
 # --- start the listener at logon (a Task Scheduler task starts at once; the Startup folder can lag minutes)

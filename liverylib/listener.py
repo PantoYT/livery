@@ -439,3 +439,40 @@ def restart_listener() -> str:
 
 def cmd_restart(_args: list[str]) -> None:
     print(restart_listener())
+
+
+def autostart(on: bool) -> str:
+    """The listener at logon: a Task Scheduler task "livery listener" (starts at once; the
+    Startup folder can lag minutes). No admin needed: the task runs as you, when you log on."""
+    if not on:
+        r = subprocess.run(["schtasks", "/delete", "/tn", TASK, "/f"], capture_output=True, text=True,
+                           creationflags=NO_WINDOW)
+        return "autostart off" if r.returncode == 0 else "autostart was off"
+    exe = Path(sys.executable)
+    pyw = exe.with_name("pythonw.exe") if exe.with_name("pythonw.exe").exists() else exe
+    script = str(config.HERE / "livery.py")
+    ps = (f"$me = \"$env:USERDOMAIN\\$env:USERNAME\"; "
+          f"$a = New-ScheduledTaskAction -Execute '{pyw}' -Argument '\"{script}\" listen' -WorkingDirectory '{config.HERE}'; "
+          "$t = New-ScheduledTaskTrigger -AtLogOn -User $me; "
+          "$s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
+          "-ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew; "
+          "$p = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited; "
+          f"Register-ScheduledTask -TaskName '{TASK}' -Action $a -Trigger $t -Settings $s -Principal $p -Force | Out-Null")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
+                       creationflags=NO_WINDOW)
+    if r.returncode != 0:
+        return f"error: could not create the logon task: {(r.stderr or r.stdout).strip()[-300:]}"
+    return f"autostart on: the listener starts at logon ({pyw.name} {script} listen)"
+
+
+def cmd_autostart(args: list[str]) -> None:
+    if args not in (["on"], ["off"]):
+        sys.exit("livery autostart on|off")
+    print(autostart(args[0] == "on"))
+
+
+def cmd_stop(_args: list[str]) -> None:
+    pids = listener_pids()
+    for pid in pids:
+        subprocess.run(["taskkill", "/pid", str(pid), "/t", "/f"], capture_output=True, creationflags=NO_WINDOW)
+    print(f"stopped {len(pids)} listener(s)")

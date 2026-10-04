@@ -4,10 +4,8 @@ The extension polls the listener's /palette once a second and applies the "firef
 with browser.theme.update() — Firefox's dynamic theme API, so there is nothing to restart.
 This plugin only turns the palette into Firefox theme colors (payload).
 
-Installing: release Firefox only installs extensions signed by Mozilla. Until a signed .xpi
-ships with livery, load integrations/firefox/manifest.json via about:debugging → "This
-Firefox" → "Load Temporary Add-on" (gone after a restart), or use Firefox Developer Edition /
-Nightly / ESR with xpinstall.signatures.required = false.
+Installing: drag integrations/firefox/livery-firefox-0.1.0.xpi (signed by Mozilla) onto a
+Firefox window. It finds livery's port by itself and sends nothing anywhere.
 """
 
 from __future__ import annotations
@@ -52,4 +50,4 @@ def payload(theme: dict, data: dict) -> dict:
 
 
 def status(data: dict) -> tuple[bool, str]:
-    return True, "needs livery's extension loaded in Firefox (see README: Apps)"
+    return True, "needs livery's extension in Firefox: drag integrations/firefox/livery-firefox-0.1.0.xpi onto it"

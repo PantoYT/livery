@@ -1,72 +1,86 @@
 # livery
 
-One keypress re-themes the whole desk. A **pack** is a wallpaper plus a 6-color palette
-computed from it, and everything that can follow the palette switches with it:
+One keypress re-themes the whole desk. A **pack** is a wallpaper plus a six-color palette
+computed from it; switching a pack changes the wallpaper on every monitor and recolors
+whatever follows the palette:
 
 | what | how |
 |---|---|
-| every monitor | an image, a video, a web page or a Wallpaper Engine project — per screen |
-| apps | Discord (Vencord), Spotify (Spicetify): default look, only the colors move |
-| RGB in the case | [OpenRGB](https://openrgb.org/) SDK: RAM, motherboard, fans, cooler |
-| LED strip | [WLED](https://kno.wled.ge/) over its JSON API |
-| anything else | a plugin: one `.py` file that gets the palette (see [Plugins](#plugins)) |
+| every monitor | a picture, a video, a web page or a Wallpaper Engine project, per monitor |
+| apps | Discord (Vencord), Spotify (Spicetify), Vivaldi, Firefox, Chrome: their own look, only the colors move |
+| RGB in the case | [OpenRGB](https://openrgb.org/): RAM, motherboard, fans, cooler |
+| LED strip | [WLED](https://kno.wled.ge/) |
+| a stats wallpaper | [termwall](https://github.com/PantoYT/termwall) on a second monitor |
+| anything else | a plugin: one `.py` file that gets the palette ([Plugins](#plugins)) |
 
-Every part is optional. The palette is also written for
-[termwall](https://github.com/PantoYT/termwall), a live system-stats wallpaper, if you run it.
+Every part is optional: livery with nothing but Windows and a few pictures already works.
 
-> **Early and private (v0.1).** Built and used daily on one Windows 11 PC; see
-> [Roadmap](#roadmap) for what's still missing.
+![the board: packs](docs/board.png)
+
+| monitors | apps and lights |
+|---|---|
+| ![the board: monitors](docs/screens.png) | ![the board: apps](docs/apps.png) |
+
+> **Early (v0.2).** Used daily on one Windows 11 PC and tested on two more. Windows 10/11
+> only for now; see [Roadmap](#roadmap).
 
 ## Install
 
-Windows 10/11. No admin rights, no git, nothing to set up by hand:
+**The installer** (Windows 10/11, no admin rights, nothing else to install): download
+`livery-setup-X.Y.Z.exe` from [Releases](https://github.com/PantoYT/livery/releases) and run
+it. Windows SmartScreen may warn about an unsigned file: **More info → Run anyway**.
 
-1. **Download**: the green **Code** button on GitHub → **Download ZIP**, then unpack it
-   (right-click → Extract All).
-2. **Run the installer**: open the unpacked folder, click the address bar, type `powershell`
-   and press Enter; in that window paste:
+- It brings its own Python, puts `livery` on your PATH and starts the hotkey listener at
+  logon.
+- Optional in the wizard: **termwall**, **Vencord** (lets livery color Discord),
+  **Spicetify** (Spotify) and **ffmpeg** (video wallpapers), each through its own official
+  installer.
+- At the end it asks a few questions in a console window (`livery setup`): which monitor
+  shows the packs, which wallpaper app you have, which hotkeys, and a picture for your first
+  pack.
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File install.ps1
-   ```
+**From source**: clone or download the repo, then in that folder, in PowerShell:
 
-   It gets Python if you don't have it (winget, or python.org when winget is missing),
-   puts `livery` on your PATH, starts the hotkey listener at every logon, and asks a few
-   questions (`livery setup`): which monitor, which wallpaper app, which hotkeys, and a
-   picture for your first pack. Add `-Ffmpeg` to also get ffmpeg (videos, baking scenes).
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
 
-   Then it offers three extras, each `[y/N]` (Enter = no): **termwall** (the live stats
-   wallpaper, set as the default of your second monitor), **Vencord** (Discord) and
-   **Spicetify** (Spotify), each through its official installer. `-Termwall`, `-Vencord`,
-   `-Spicetify` or `-Yes` answer for you.
-3. **Use it**: open a new terminal and type `livery` (the board) or press your first hotkey.
+It gets Python if you don't have it, installs `textual`, and asks the same questions, plus
+`[y/N]` for each extra (`-Termwall`, `-Vencord`, `-Spicetify`, `-Ffmpeg`, `-Yes` answer for
+you).
+
+**Which wallpaper app**: none at all for plain pictures; [Lively](https://github.com/rocksdanister/lively)
+(free) for videos and web pages; or [Wallpaper Engine](https://store.steampowered.com/app/431960/),
+which also plays its own scenes. Setup finds them; if it can't, it asks for the path once.
+
+**Update**: run a newer installer over the old one (packs stay), or `livery update FILE.zip`,
+or `livery update` in a git clone (it pulls). **Uninstall**: Windows' Apps list, or
+`install.ps1 -Uninstall` for a source install. Apps get their own colors back; your packs stay
+in `%APPDATA%\livery` (`-RemoveSettings` deletes them too).
+
+## Quick start
+
+1. `livery` opens the board. Press **i** and give it a picture: that's your first pack, with
+   a palette computed from the picture and a hotkey (Ctrl+Alt+1 by default).
+2. Make two or three more, then switch with **Enter** in the board, or with the hotkeys from
+   anywhere, board closed.
+3. Tab **3 apps**: turn on the apps you want recolored. Tab **2 screens**: what each pack
+   shows on your other monitors (or what a monitor shows whenever a pack says nothing,
+   termwall for example).
 
 **The board** has five tabs, switched with the number keys: **1 packs** (make, switch,
-hotkeys, colors), **2 screens** (your monitors as Windows places them; pick a pack, then set
-what it shows on each monitor, or what a monitor shows whenever a pack says nothing),
-**3 apps** (Discord, Spotify, browsers, lights), **4 settings**, **5 console** (full output
-and the listener's log). Each tab lists its keys at the bottom; `ctrl+p` searches them all.
+hotkeys, colors), **2 screens** (your monitors as Windows places them), **3 apps** (apps and
+lights), **4 settings** and **5 console** (everything that happened, full errors, the
+listener's log). Each tab lists its keys at the bottom; `ctrl+p` searches every action, `?`
+explains it all.
 
-**Update**: `livery update C:\path\to\livery-X.Y.Z.zip` (or the board: settings tab →
-Version) replaces the code and keeps your packs; running `install.ps1` from a newer folder
-does the same and moves the autostart and `livery` command over to it.
+Everything the board does is also a command (below), and the board calls the same code, so
+the two never disagree.
 
-**Uninstall**: in the livery folder, `powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall`
-gives every app its own colors back, removes the autostart and the PATH entry, and keeps your
-packs (`-RemoveSettings` deletes them too).
+**Where your setup lives**: `packs.json`, `state/` and `plugins/` go to `LIVERY_HOME` if set,
+else next to the code if a `packs.json` is there (portable), else `%APPDATA%\livery`.
 
-**Which wallpaper app** (`livery setup` finds what you have — see [Engines](#engines)):
-nothing at all for plain pictures, [Lively](https://github.com/rocksdanister/lively)
-(free) for videos and web pages, or [Wallpaper Engine](https://store.steampowered.com/app/431960/).
-If setup can't find Lively or Wallpaper Engine it asks for the path to `Lively.exe` /
-`wallpaper64.exe` and remembers it. `livery setup` can be run again any time.
-
-**Where your setup lives.** `packs.json`, `state/` and `plugins/` go to `LIVERY_HOME` if
-that's set, else next to the code if a `packs.json` is there (portable), else
-`%APPDATA%\livery`. Keep your setup in its own folder (or a private dotfiles repo) and point
-`LIVERY_HOME` at it; the code folder stays a clean checkout.
-
-## Packs
+## Commands
 
 ```
 livery                                  the board (TUI): tabs 1-5, ? help, ctrl+p search,
@@ -86,7 +100,7 @@ livery boot [last|random|PACK]          the pack at logon
 livery engine [we|lively|windows]       who shows wallpapers (see Engines)
 livery engine PACK we|lively|default    one pack's own engine
 livery screens [name NAME N]            monitors, their names, every engine's number
-livery place PACK SCREEN FILE|none      what a pack shows on another screen
+livery place PACK SCREEN WHAT|none      what a pack shows on a monitor: a file, a Workshop id, termwall
 livery key NAME KEY|none                move to a hotkey slot, or to the stash
 livery color NAME accent=#rrggbb        fix one color (bg/faint/dim/text/secondary/accent, led)
 livery remove NAME                      delete for good
@@ -101,7 +115,9 @@ livery termwall [FOLDER|none]           where termwall lives
 livery mute [on|off]                    wallpaper sound in Wallpaper Engine / Lively
 livery port [N|auto]                    the listener's local port (default 9003)
 livery listen                           hotkey listener
-livery restart                          stop this setup's listener, start a new one
+livery restart | stop                   restart / stop this setup's listener
+livery autostart on|off                 the listener at logon
+livery version | update [FILE.zip]      version / update (keeps your packs)
 livery selftest
 ```
 
@@ -202,11 +218,10 @@ keeps its default look; only colors move.
 - **Vivaldi**: a CSS mod with Vivaldi's theme variables (derived the way Vivaldi derives
   them) plus a JS mod in `window.html` that swaps them live. Restart Vivaldi once; after a
   Vivaldi update the listener re-adds the JS mod.
-- **Firefox**: a small extension (`integrations/firefox/`) polls the palette and calls
-  `browser.theme.update()` — live, no restart. Release Firefox only installs extensions signed
-  by Mozilla; until a signed `.xpi` ships, load `integrations/firefox/manifest.json` in
-  `about:debugging` → This Firefox → Load Temporary Add-on (or use Developer Edition /
-  Nightly / ESR with `xpinstall.signatures.required = false`).
+- **Firefox**: a small extension polls the palette and calls `browser.theme.update()`, live,
+  no restart. Install the Mozilla-signed `integrations/firefox/livery-firefox-0.1.0.xpi` (drag
+  it onto a Firefox window), then `livery apps on firefox`. It finds livery's port by itself
+  and sends nothing anywhere.
 - **Chrome**: not live — Chrome has no theme API for extensions and ignores registry policies
   on home PCs. livery sets Chrome's own "Customize Chrome" color (`browser.theme.user_color2`
   in every profile's Preferences) to the accent while Chrome is closed; a switch while it runs
@@ -273,11 +288,30 @@ it can't learn the token; the wallpaper reloads itself when the token changes.
   there fails. livery falls back to writing in place; if saving still fails, set `LIVERY_HOME`
   to a folder outside `AppData`.
 
+## What livery touches
+
+Nothing goes to the internet: no accounts, no telemetry, no update checks unless you run
+`livery update` (WLED and OpenRGB are talked to on your own network / PC). Its local server answers on `127.0.0.1` only ([Local servers](#local-servers)).
+Outside its own folders it changes only what you turn on, and `off` / uninstall undoes it:
+
+| turned on | what changes |
+|---|---|
+| Discord | a marked block in Vencord's `quickCss.css` (your CSS around it stays) |
+| Spotify | a Spicetify theme `livery`; your previous theme is remembered and restored |
+| Vivaldi | a CSS mod and a small JS mod in Vivaldi's `window.html` |
+| Chrome | the "Customize Chrome" color in each profile's `Preferences`, while Chrome is closed |
+| Wallpaper Engine | a project `livery` in WE's `projects/myprojects` |
+| Lively | `livery-*` folders in Lively's library |
+| termwall | its `theme.json` |
+| autostart | a Task Scheduler task "livery listener" (runs as you, at logon) |
+
 ## Roadmap
 
-- a signed Firefox extension (now: a temporary add-on, see Apps);
-- `livery image` still makes a pack for the main monitor only (other monitors: tab 2 / `livery place`);
-- **Linux**: integrate with pywal/wallust rather than compete; termwall needs distro logos.
+- winget: `winget install PantoYT.livery` (termwall is going through review now);
+- `livery image` still makes a pack for the main monitor only (other monitors: tab 2 /
+  `livery place`);
+- **Linux**: integrate with what's there (Caelestia, pywal, wallust compute palettes from the
+  wallpaper already) instead of competing: packs, hotkeys and the lights/apps they don't cover.
 
 ## License
 

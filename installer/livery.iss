@@ -44,6 +44,8 @@ Name: "ffmpeg"; Description: "ffmpeg - video wallpapers and baking Wallpaper Eng
 Source: "..\build\stage\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Run]
+; a listener still running from an earlier livery (same settings, other folder) stops first
+Filename: "{app}\python\python.exe"; Parameters: """{app}\livery.py"" stop"; Flags: runhidden waituntilterminated
 Filename: "{app}\python\python.exe"; Parameters: """{app}\livery.py"" autostart on"; Flags: runhidden waituntilterminated; Tasks: autostart
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\tools\extras.ps1"" -DoTermwall -Python ""{app}\python\python.exe"""; Flags: runhidden waituntilterminated; Tasks: termwall; StatusMsg: "Installing termwall..."
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\tools\extras.ps1"" -DoVencord -Python ""{app}\python\python.exe"""; Flags: waituntilterminated; Tasks: vencord; StatusMsg: "Installing Vencord..."
@@ -109,9 +111,39 @@ begin
          '', SW_HIDE, ewWaitUntilTerminated, Code);
 end;
 
+// a livery installed earlier from a ZIP (install.ps1) leaves PATH: this one takes over
+procedure PathDropOtherLiveries(Keep: string);
+var
+  Paths, Rest, Entry, Kept: string;
+  P: Integer;
+begin
+  if not RegQueryStringValue(HKCU, EnvKey, 'Path', Paths) then exit;
+  Rest := Paths + ';';
+  Kept := '';
+  while Rest <> '' do
+  begin
+    P := Pos(';', Rest);
+    Entry := Copy(Rest, 1, P - 1);
+    Delete(Rest, 1, P);
+    if Entry = '' then continue;
+    if (Uppercase(RemoveBackslashUnlessRoot(Entry)) <> Uppercase(Keep)) and FileExists(AddBackslash(Entry) + 'livery.py') then
+      Log('older livery left PATH: ' + Entry)
+    else
+    begin
+      if Kept <> '' then Kept := Kept + ';';
+      Kept := Kept + Entry;
+    end;
+  end;
+  if Kept <> Paths then RegWriteExpandStringValue(HKCU, EnvKey, 'Path', Kept);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then PathAdd(ExpandConstant('{app}'));
+  if CurStep = ssPostInstall then
+  begin
+    PathDropOtherLiveries(ExpandConstant('{app}'));
+    PathAdd(ExpandConstant('{app}'));
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

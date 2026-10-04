@@ -32,6 +32,10 @@ jobs:
         shell: pwsh
         run: |
           $exe = Get-ChildItem build -Filter 'livery-setup-*.exe' | Select-Object -First 1
+          # an older livery from a ZIP on PATH must be dropped by the installer
+          $fake = Join-Path $env:RUNNER_TEMP 'old-livery'; New-Item -ItemType Directory -Force $fake | Out-Null
+          Set-Content (Join-Path $fake 'livery.py') '# old'
+          [Environment]::SetEnvironmentVariable('Path', ([Environment]::GetEnvironmentVariable('Path', 'User') + ';' + $fake).TrimStart(';'), 'User')
           # WaitForExit, not -Wait: -Wait would also wait for anything the installer leaves running
           (Start-Process $exe.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru).WaitForExit()
           $app = Join-Path $env:LOCALAPPDATA 'Programs\livery'
@@ -47,6 +51,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'the logon task was not created' }
           $path = [Environment]::GetEnvironmentVariable('Path', 'User')
           if (($path -split ';') -notcontains $app) { throw "$app is not on the user PATH" }
+          if (($path -split ';') -contains $fake) { throw 'the older livery stayed on PATH' }
           (Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru).WaitForExit()
           Start-Sleep 5  # the uninstaller hands off to a temp copy of itself, which finishes the job
           if (Test-Path "$app\livery.py") { throw 'uninstall left files behind' }

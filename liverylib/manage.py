@@ -779,6 +779,8 @@ def cmd_termwall(args: list[str]) -> None:
             pass
         print(HOME / "termwall")
         return
+    if args[0] == "look":
+        return termwall_look(args[1:])
     side = "--side" in args
     args = [a for a in args if a != "--side"]
     if args[0] == "none":
@@ -804,3 +806,51 @@ def cmd_termwall(args: list[str]) -> None:
             print("  one monitor only — put termwall on it per pack: livery place PACK main termwall")
             return
         screen_default(others[0], "termwall")
+
+
+def termwall_look(args: list[str]) -> None:
+    """livery termwall look PACK|all [layout=board] [clock=segments] [bars=dots] [rotate=20] | none
+    — one pack's own termwall look, or the look of every pack without one (termwall.json)."""
+    if not args:
+        sys.exit("usage: livery termwall look PACK|all key=value ... (layout, clock, bars; rotate for all) | none")
+    data = load_packs()
+    target, rest = args[0], args[1:]
+    wants: dict = {}
+    for a in rest:
+        k, sep, v = a.partition("=")
+        if a == "none":
+            continue
+        if not sep or (k not in TERMWALL_LOOKS and not (k == "rotate" and target == "all")):
+            sys.exit(f"error: {a!r} — use layout=..., clock=..., bars=...{' or rotate=MIN' if target == 'all' else ''}")
+        if k == "rotate":
+            if not v.isdigit() or int(v) > 1440:
+                sys.exit("error: rotate is minutes, 0-1440")
+            wants[k] = int(v)
+        elif v not in TERMWALL_LOOKS[k]:
+            sys.exit(f"error: {k} is one of {', '.join(TERMWALL_LOOKS[k])}")
+        else:
+            wants[k] = v
+    if target == "all":
+        f = termwall_dir() / "termwall.json"
+        try:
+            cur = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+        except ValueError:
+            cur = {}
+        cur = {} if "none" in rest else {**cur, **wants}
+        save_json(f, cur)
+        print(f"termwall look for every pack: {cur or 'termwall defaults'}")
+        return
+    p = data["packs"].get(target)
+    if p is None:
+        sys.exit(f"no pack {target!r}; there are: {', '.join(data['packs'])}")
+    if "none" in rest:
+        p.pop("termwall", None)
+    else:
+        p["termwall"] = {**(p.get("termwall") or {}), **wants}
+    save_json(PACKS, validate(data))
+    print(f"{target}: termwall look {p.get('termwall') or 'the common one'}")
+    try:
+        if json.loads(config.CURRENT.read_text(encoding="utf-8")).get("pack") == target:
+            apply_theme(p)  # live: termwall restyles within a second
+    except (OSError, ValueError):
+        pass

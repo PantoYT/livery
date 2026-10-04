@@ -279,6 +279,7 @@ class PacksPane(Vertical):
         Binding("g", "app.pack_engine", "engine", show=False),
         Binding("b", "app.bake", "bake", show=False),
         Binding("o", "app.poster", "poster", show=False),
+        Binding("w", "app.termwall_look", "termwall look", show=False),
         Binding("x", "app.remove", "delete"),
     ]
 
@@ -367,6 +368,7 @@ ACTIONS = [
     ("bake", "Bake a WE scene into a loop / play it live again"),
     ("poster", "Re-grab a WE scene's poster frame"),
     ("remove", "Delete the pack for good"),
+    ("termwall_look", "termwall's look for this pack: layout, clock, bars"),
     ("screen_default", "What a monitor shows when a pack says nothing (e.g. termwall)"),
     ("screen_name", "Name a monitor"),
     ("screen_main", "Which monitor shows the packs"),
@@ -1050,6 +1052,7 @@ class LiveryApp(App):
             ("auto", "At logon / schedule / shuffle", f"logon: {boot} · schedule: {sched} · shuffle: {shuffle}", ""),
             ("termwall", "termwall folder", str(tw) if (tw / "index.html").exists() else "not found",
              "github.com/PantoYT/termwall"),
+            ("termwall_look", "termwall look", self.common_look(tw), "for packs without their own (w on a pack)"),
             ("port", "Listener port", str(livery.LIVERY_PORT), "change only when another program needs it"),
             ("listener", "Listener", {"livery": "running", "free": "NOT RUNNING", "other": "port taken"}[self._listener],
              "Enter starts / restarts it"),
@@ -1089,6 +1092,8 @@ class LiveryApp(App):
         elif key == "termwall":
             self.push_screen(Prompt("termwall's folder (where index.html is), or 'none':", r"C:\Users\me\termwall"),
                              lambda s: s and self.quick(livery.cmd_termwall, [s]))
+        elif key == "termwall_look":
+            self.ask_look("every pack without its own look", "all", rotate=True)
         elif key == "port":
             self.push_screen(Prompt("Port number, or 'auto' for a free one:", "auto", "auto"),
                              lambda s: s and self.quick(livery.cmd_port, [s]))
@@ -1478,6 +1483,46 @@ class LiveryApp(App):
             elif v and v.startswith("boot_"):
                 self.quick(livery.cmd_boot, [name if v == "boot_this" else v.split("_", 1)[1]])
         self.push_screen(Choice("Packs without a key press:", opts), picked)
+
+    def common_look(self, tw) -> str:
+        try:
+            cur = json.loads((tw / "termwall.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cur = {}
+        return " · ".join(f"{k} {cur[k]}" for k in ("layout", "clock", "bars", "rotate") if k in cur) or "defaults"
+
+    def ask_look(self, who: str, target: str, rotate: bool = False) -> None:
+        """layout → clock → bars (→ rotation), each with "keep" — then one CLI call."""
+        steps = [("layout", "Layout", [("fetch", "fetch: the fastfetch screen"), ("board", "board: boxes, like btop"),
+                                       ("minimal", "minimal: a big clock and one line")]),
+                 ("clock", "Clock", [("blocks", "blocks: solid pixel digits"), ("segments", "segments: seven-segment"),
+                                     ("text", "text: a thin font")]),
+                 ("bars", "Bars", [(b, b) for b in livery.TERMWALL_LOOKS["bars"]])]
+        if rotate:
+            steps.append(("rotate", "Change the layout by itself", [("0", "never"), ("10", "every 10 minutes"),
+                                                                    ("30", "every 30 minutes"), ("60", "every hour")]))
+        got: list[str] = []
+
+        def ask(i: int) -> None:
+            if i == len(steps):
+                if got:
+                    self.quick(livery.cmd_termwall, ["look", target, *got])
+                return
+            key, title, opts = steps[i]
+
+            def picked(v):
+                if v is None:
+                    return
+                if v != "keep":
+                    got.append(f"{key}={v}")
+                ask(i + 1)
+            self.push_screen(Choice(f"termwall for {who} — {title}:", opts + [("keep", "keep as it is")]), picked)
+        ask(0)
+
+    def action_termwall_look(self) -> None:
+        name = self.need_pack()
+        if name:
+            self.ask_look(name, name)
 
     def action_remove(self) -> None:
         name = self.need_pack()

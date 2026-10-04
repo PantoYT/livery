@@ -79,7 +79,10 @@ def apply_theme(pack: dict) -> Path:
     out = termwall_dir() / "theme.json"
     if not out.parent.is_dir():
         return out
-    save_json(out, {k: pack["theme"][k] for k in THEME_KEYS})
+    body = {k: pack["theme"][k] for k in THEME_KEYS}
+    if pack.get("termwall"):  # this pack's own look (layout, clock, bars); termwall.json for the rest
+        body["style"] = pack["termwall"]
+    save_json(out, body)
     return out
 
 POSTERS = STATE / "posters"

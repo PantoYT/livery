@@ -39,6 +39,10 @@ WT_SETTINGS = Path(os.environ.get("LOCALAPPDATA", "")) / (
 
 THEME_KEYS = ("bg", "accent", "secondary", "text", "dim", "faint")
 
+# termwall's looks (its termwall_api.py STYLE_CHOICES): a pack's "termwall" picks one
+TERMWALL_LOOKS = {"layout": ("fetch", "board", "minimal"), "clock": ("blocks", "segments", "text"),
+                  "bars": ("blocks", "shade", "dots", "line")}
+
 # ─── hotkeys ─────────────────────────────────────────────────────────────────
 #
 # A list of slots, each a key combo — as many as you like (up to MAX_SLOTS). Presets fill
@@ -161,6 +165,11 @@ def validate(data: dict) -> dict:
             raise ValueError(f'{name}: "transition" is {{"style": {"|".join(TRANSITIONS)}, "ms": 0–5000}}')
         if p.get("engine") is not None and p["engine"] not in ENGINES:
             raise ValueError(f'{name}: "engine" is one of {", ".join(ENGINES)}')
+        tw = p.get("termwall")
+        if tw is not None and (not isinstance(tw, dict) or any(
+                k not in TERMWALL_LOOKS or v not in TERMWALL_LOOKS[k] for k, v in tw.items())):
+            raise ValueError(f'{name}: "termwall" is {{"layout": fetch|board|minimal, '
+                             '"clock": blocks|segments|text, "bars": blocks|shade|dots|line}')
         if p.get("led") is not None and not is_hex(p["led"]):
             raise ValueError(f'{name}: "led" must be a #rrggbb color')
         if p.get("key"):

@@ -174,14 +174,18 @@ python palette.py IMAGE --compare bg=#171717 accent=#b5f4e7   # proposal + diff 
 
 [termwall](https://github.com/PantoYT/termwall) is a live, fastfetch-style system-stats
 wallpaper for a second monitor; livery writes the palette into its `theme.json` on every
-switch and it recolors within a second. To hook it up:
+switch and it recolors within a second.
 
-1. Download termwall (Code → Download ZIP) anywhere, `pip install psutil`, and start its API
-   (`termwall-api.vbs`, or put a shortcut to it in `shell:startup`).
-2. In Wallpaper Engine: Open wallpaper → Open from file → termwall's `index.html` → pick the
-   monitor (or `livery place PACK side C:/path/termwall/index.html`, or a screen `default`).
-3. Tell livery where it is: `livery setup` asks, or `"termwall": "C:/path/to/termwall"` in
-   packs.json. A termwall folder next to livery's is found by itself.
+**The easy way:** answer `y` to termwall in `install.ps1` (or run it with `-Termwall`): it
+downloads termwall, starts its stats server at logon and makes it the default of your
+second monitor. By hand: download it, `pip install psutil`, start `termwall-api.vbs` at
+logon, then `livery termwall C:/path/to/termwall` and `livery screens default SCREEN termwall`
+(or tab 2 in the board, `d` on the monitor).
+
+**Its look per pack:** termwall has three layouts (fetch, board, minimal), three clocks and
+four bar styles. `livery termwall look PACK layout=minimal clock=segments` gives a pack its
+own; `livery termwall look all rotate=30` sets the rest (here: a different layout every
+30 minutes). In the board: `w` on a pack, or the settings tab.
 
 ## Apps
 

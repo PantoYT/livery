@@ -21,7 +21,7 @@ Every part is optional: livery with nothing but Windows and a few pictures alrea
 |---|---|
 | ![the board: monitors](docs/screens.png) | ![the board: apps](docs/apps.png) |
 
-> **Early (v0.2).** Used daily on one Windows 11 PC and tested on two more. Windows 10/11
+> **Early (v0.3).** Used daily on one Windows 11 PC and tested on two more. Windows 10/11
 > only for now; see [Roadmap](#roadmap).
 
 ## Install

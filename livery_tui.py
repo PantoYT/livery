@@ -1054,6 +1054,8 @@ class LiveryApp(App):
             ("termwall", "termwall folder", str(tw) if (tw / "index.html").exists() else "not found",
              "github.com/PantoYT/termwall"),
             ("termwall_look", "termwall look", self.common_look(tw), "for packs without their own (w on a pack)"),
+            ("termwall_style", "termwall settings", self.termwall_settings_text(tw),
+             "hide, clock, date, prompt, private, font, scale, effects"),
             ("port", "Listener port", str(livery.LIVERY_PORT), "change only when another program needs it"),
             ("listener", "Listener", {"livery": "running", "free": "NOT RUNNING", "other": "port taken"}[self._listener],
              "Enter starts / restarts it"),
@@ -1096,6 +1098,8 @@ class LiveryApp(App):
                              lambda s: s and self.quick(livery.cmd_termwall, [s]))
         elif key == "termwall_look":
             self.ask_look("every pack without its own look", "all", rotate=True)
+        elif key == "termwall_style":
+            self.ask_termwall_setting()
         elif key == "port":
             self.push_screen(Prompt("Port number, or 'auto' for a free one:", "auto", "auto"),
                              lambda s: s and self.quick(livery.cmd_port, [s]))
@@ -1493,6 +1497,52 @@ class LiveryApp(App):
     def version_text(self) -> str:
         from liverylib.update import current_version
         return current_version()
+
+    TERMWALL_SETTINGS = [
+        ("hide", "what to hide", None),
+        ("clock", "clock", [("24h", "24 hours"), ("12h", "12 hours, am/pm")]),
+        ("seconds", "seconds under the clock", [("on", "on"), ("off", "off")]),
+        ("date", "date", [("long", "monday 5 october"), ("short", "mon 5 oct"), ("iso", "2026-10-05"), ("none", "none")]),
+        ("prompt", "the prompt's command", None),
+        ("private", "private: no user, computer name or IP", [("off", "off"), ("on", "on")]),
+        ("font", "font", [(f, f) for f in ("cascadia", "jetbrains", "fira", "iosevka", "consolas", "system")]),
+        ("scale", "size", [("0.8", "0.8 (smaller, fits more)"), ("0.9", "0.9"), ("1.0", "1.0"), ("1.1", "1.1 (bigger)")]),
+        ("effects", "effects", [("none", "none"), ("crt", "CRT: scanlines and a vignette"), ("glow", "glow"),
+                                ("crt,glow", "both")]),
+        ("reset", "reset every setting", None),
+    ]
+    SECTIONS = ("prompt", "logo", "info", "clock", "cpu", "cores", "gpu", "memory", "disks", "network",
+                "procs", "swatches", "music", "status")
+
+    def termwall_settings_text(self, tw) -> str:
+        try:
+            cur = json.loads((tw / "termwall.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            cur = {}
+        keys = [k for k, _, _ in self.TERMWALL_SETTINGS if k in cur]
+        return ", ".join(f"{k} {','.join(cur[k]) if isinstance(cur[k], list) else cur[k]}" for k in keys) or "defaults"
+
+    def ask_termwall_setting(self) -> None:
+        """One of termwall's own settings: pick it, pick or type its value, termwall --style does the rest."""
+        def run(*args):
+            self.run_job("termwall " + " ".join(args), livery.cmd_termwall, ["style", *args])
+
+        def picked(key):
+            if not key:
+                return
+            if key == "reset":
+                run("reset")
+                return
+            opts = dict((k, o) for k, _, o in self.TERMWALL_SETTINGS)[key]
+            if key == "hide":
+                self.push_screen(Prompt("Hide which, comma-separated ('none' shows all): " + ", ".join(self.SECTIONS),
+                                        "gpu,procs"), lambda v: v and run("hide", v.replace(" ", "")))
+            elif key == "prompt":
+                self.push_screen(Prompt("The prompt's command (up to 60 characters; 'default' = fastfetch --live):",
+                                        "fastfetch --live"), lambda v: v and run("prompt", v))
+            else:
+                self.push_screen(Choice(f"termwall: {key}", opts), lambda v: v and run(key, v))
+        self.push_screen(Choice("termwall: which setting?", [(k, label) for k, label, _ in self.TERMWALL_SETTINGS]), picked)
 
     def common_look(self, tw) -> str:
         try:

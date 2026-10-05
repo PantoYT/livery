@@ -93,13 +93,14 @@ async function poll(){
       el.src = url;
     } else {
       const img = new Image();
-      img.onload = () => {
+      img.src = url;
+      // decoded before it's shown: the crossfade starts at once instead of stalling on a big PNG
+      img.decode().then(() => {
         const el = document.createElement("div");
         el.className = "l"; el.style.backgroundImage = `url("${url}")`; prep(el, t);
+        el._img = img;  // keeps the decoded picture alive while it's on screen
         document.body.appendChild(el); reveal(el, v);
-      };
-      img.onerror = () => { log("image error for " + v); failed = v; if (loading === v) loading = null; };
-      img.src = url;
+      }, () => { log("image error for " + v); failed = v; if (loading === v) loading = null; });
     }
   } catch (e) { /* listener not running — keep what is shown */ }
 }
@@ -380,9 +381,10 @@ def serve_media(port: int = LIVERY_PORT, token: str | None = None):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Access-Control-Allow-Origin", "*")  # the WE page's origin is "null"
-            self.send_header("Cache-Control", "no-store")
+            extra = dict(extra or {})
+            self.send_header("Cache-Control", extra.pop("Cache-Control", "no-store"))
             self.send_header("Content-Length", str(length))
-            for k, v in (extra or {}).items():
+            for k, v in extra.items():
                 self.send_header(k, v)
             self.end_headers()
 
@@ -390,12 +392,14 @@ def serve_media(port: int = LIVERY_PORT, token: str | None = None):
             self._head(code, ctype, len(body))
             self.wfile.write(body)
 
-        def _file(self, path: str):
+        def _file(self, path: str, cache: bool = False):
             size = os.path.getsize(path)
             ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
             rng = byte_range(self.headers.get("Range"), size)
             first, last = rng or (0, size - 1)
             extra = {"Accept-Ranges": "bytes"}
+            if cache:  # the URL names the file's version: a new file gets a new URL
+                extra["Cache-Control"] = "private, max-age=31536000, immutable"
             if rng:
                 extra["Content-Range"] = f"bytes {first}-{last}/{size}"
             self._head(206 if rng else 200, ctype, last - first + 1, extra)
@@ -486,7 +490,7 @@ def serve_media(port: int = LIVERY_PORT, token: str | None = None):
                         "file_url": Path(media).resolve().as_uri() if media and per.get("kind") == "web" else None}
                 self._send(200, json.dumps(body).encode(), "application/json")
             elif path in ("/media", "/image") and media and os.path.isfile(media):
-                self._file(media)
+                self._file(media, cache="v=" in self.path)
             elif path == "/shown":  # the page has this screen's new picture up — see switch.show_we
                 v = parse_qs(urlsplit(self.path).query).get("v", [""])[0][:200]
                 try:

@@ -51,7 +51,9 @@ is there, else %APPDATA%/livery. Start from packs.example.json.
     livery hotkeys set N COMBO          set slot N to any combo, e.g. ctrl+shift+f1 (count+1 adds one)
     livery hotkeys add COMBO | remove N as many slots as you like; a removed slot's pack goes to the stash
     livery termwall [FOLDER|none]       where termwall lives (it follows the palette)
-    livery termwall look PACK|all layout=board bars=dots [rotate=20] | none
+    livery termwall look PACK|all layout=board bars=dots logo=match|arch [rotate=20] | none
+    livery termwall style [KEY VALUE]   termwall's own settings: hide, clock, date, prompt,
+                                        private, font, scale, effects (passed to termwall)
                                         termwall's look for one pack, or for all the others
     livery leds [on|off NAME | wled HOST [BRI] | role NAME ROLE]   lights that follow the palette
     livery mute [on|off]                wallpaper sound (Wallpaper Engine / Lively); on = stays muted

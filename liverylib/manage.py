@@ -781,6 +781,8 @@ def cmd_termwall(args: list[str]) -> None:
         return
     if args[0] == "look":
         return termwall_look(args[1:])
+    if args[0] == "style":  # termwall's own settings, through its own command (its validation)
+        return termwall_style(args[1:])
     side = "--side" in args
     args = [a for a in args if a != "--side"]
     if args[0] == "none":
@@ -879,3 +881,20 @@ def _reapply_current(data: dict, only: str | None = None) -> None:
         logo = json.loads((termwall_dir() / "theme.json").read_text(encoding="utf-8")).get("style", {}).get("logo")
         if logo:
             print(f"  now: logo {logo}")
+
+
+def termwall_style(args: list[str]) -> None:
+    """livery termwall style [KEY VALUE | KEY default | reset] — termwall's settings
+    (hide, clock, date, prompt, private, font, scale, effects...), passed to termwall itself.
+    A pack's own layout, bars and logo: livery termwall look PACK ..."""
+    script = termwall_dir() / "termwall_api.py"
+    if not script.exists():
+        sys.exit(f"error: no termwall in {termwall_dir()} — livery termwall FOLDER, or install termwall")
+    py = termwall_dir() / "python" / "python.exe"  # the installed termwall's own Python
+    exe = str(py) if py.exists() else sys.executable
+    r = subprocess.run([exe, str(script), "--style", *args], capture_output=True, text=True,
+                       creationflags=0x08000000 if os.name == "nt" else 0)
+    out = (r.stdout + r.stderr).strip()
+    if r.returncode != 0:
+        sys.exit(out or f"error: termwall --style failed ({r.returncode})")
+    print(out)

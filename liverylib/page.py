@@ -503,4 +503,15 @@ def serve_media(port: int = LIVERY_PORT, token: str | None = None):
             else:
                 self._send(404, b"", "text/plain")
 
-    return ThreadingHTTPServer(("127.0.0.1", port), H)
+    class Exclusive(ThreadingHTTPServer):
+        # http.server sets SO_REUSEADDR, and on Windows that lets a second listener bind the
+        # same port beside a running one; exclusive use makes the second one fail instead
+        allow_reuse_address = False
+
+        def server_bind(self):
+            import socket
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            super().server_bind()
+
+    return Exclusive(("127.0.0.1", port), H)

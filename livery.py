@@ -476,6 +476,11 @@ def selftest() -> int:
                   "web: only the version and screen shown now")
             port = httpd.server_address[1]
             check(port_owner(port) == "livery", "port check: a livery listener answers /ping")
+            try:
+                serve_media(port=port, token="tok").server_close()
+                check(False, "a second listener can't bind the same port")
+            except OSError:
+                check(True, "a second listener can't bind the same port")
             check(free_port(port) != port, "free_port skips a port in use")
         finally:
             httpd.shutdown()

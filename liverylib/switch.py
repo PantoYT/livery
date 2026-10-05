@@ -100,7 +100,7 @@ def nearest_distro(theme: dict, colors: dict[str, list[str]]) -> str | None:
     return best
 
 
-def matched_theme(theme: dict, distro_pair: list[str], pull: float = 0.35) -> dict:
+def matched_theme(theme: dict, distro_pair: list[str], pull: float = 0.75) -> dict:
     """The distro's colors moved part of the way toward the wallpaper's (in CIELAB), on the
     pack's own background and text: recognizably the distro, still sitting with the wallpaper."""
     from .apps import from_lab, to_lab
@@ -116,7 +116,7 @@ def matched_theme(theme: dict, distro_pair: list[str], pull: float = 0.35) -> di
 
 def termwall_body(pack: dict, data: dict | None = None, folder: Path | None = None) -> dict:
     """What theme.json gets for a pack: its palette and its look. logo "match" (the pack's own,
-    else "termwall_logo" in packs.json) swaps in the nearest distro's logo and colors, nudged
+    else "termwall_logo" in packs.json) swaps in the nearest distro's logo and colors, pulled
     toward the wallpaper."""
     look = dict(pack.get("termwall") or {})
     logo = look.get("logo") or (data or {}).get("termwall_logo")

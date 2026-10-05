@@ -1504,7 +1504,9 @@ class LiveryApp(App):
     def ask_look(self, who: str, target: str, rotate: bool = False) -> None:
         """layout → bars (→ rotation), each with "keep" — then one CLI call."""
         steps = [("layout", "Layout", [("fetch", "fetch: the fastfetch screen"), ("board", "board: boxes, like btop"),
-                                       ("minimal", "minimal: a big clock and one line")]),
+                                       ("htop", "htop: meters and a big process table"),
+                                       ("minimal", "minimal: the clock and one line"),
+                                       ("portrait", "portrait: for a monitor on its side")]),
                  ("bars", "Bars", [(b, b) for b in livery.TERMWALL_LOOKS["bars"]])]
         if rotate:
             steps.append(("rotate", "Change the layout by itself", [("0", "never"), ("10", "every 10 minutes"),

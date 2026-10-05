@@ -40,7 +40,8 @@ WT_SETTINGS = Path(os.environ.get("LOCALAPPDATA", "")) / (
 THEME_KEYS = ("bg", "accent", "secondary", "text", "dim", "faint")
 
 # termwall's looks (its termwall_api.py STYLE_CHOICES): a pack's "termwall" picks one
-TERMWALL_LOOKS = {"layout": ("fetch", "board", "minimal"), "bars": ("blocks", "shade", "dots", "line")}
+TERMWALL_LOOKS = {"layout": ("fetch", "board", "minimal", "htop", "portrait"),
+                  "bars": ("blocks", "shade", "dots", "line")}
 
 # ─── hotkeys ─────────────────────────────────────────────────────────────────
 #
@@ -167,7 +168,7 @@ def validate(data: dict) -> dict:
         tw = p.get("termwall")
         if tw is not None and (not isinstance(tw, dict) or any(
                 k not in TERMWALL_LOOKS or v not in TERMWALL_LOOKS[k] for k, v in tw.items())):
-            raise ValueError(f'{name}: "termwall" is {{"layout": fetch|board|minimal, '
+            raise ValueError(f'{name}: "termwall" is {{"layout": fetch|board|minimal|htop|portrait, '
                              '"bars": blocks|shade|dots|line}')
         if p.get("led") is not None and not is_hex(p["led"]):
             raise ValueError(f'{name}: "led" must be a #rrggbb color')

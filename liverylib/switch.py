@@ -73,16 +73,80 @@ def leds_off(data: dict) -> str:
     except Exception as e:
         return f"wled off error: {e}"
 
+def distro_colors(folder: Path | None = None) -> dict[str, list[str]]:
+    """{distro id: [accent, secondary]} from termwall's logos.js (window.DISTRO_COLORS = {...})."""
+    import re
+    f = (folder or termwall_dir()) / "logos.js"
+    try:
+        m = re.search(r"window\.DISTRO_COLORS\s*=\s*(\{.*?\});", f.read_text(encoding="utf-8"), re.S)
+        return json.loads(m.group(1)) if m else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def nearest_distro(theme: dict, colors: dict[str, list[str]]) -> str | None:
+    """The distro whose two colors sit closest to the palette's accent and secondary (CIELAB
+    distance, accent weighted double). Equal colors (opensuse, opensuse-leap) keep the first."""
+    from .apps import to_lab
+
+    def d(a: str, b: str) -> float:
+        return sum((x - y) ** 2 for x, y in zip(to_lab(a), to_lab(b))) ** 0.5
+
+    best, best_d = None, None
+    for distro, (acc, sec) in colors.items():
+        dist = 2 * d(theme["accent"], acc) + d(theme["secondary"], sec)
+        if best_d is None or dist < best_d:
+            best, best_d = distro, dist
+    return best
+
+
+def matched_theme(theme: dict, distro_pair: list[str], pull: float = 0.35) -> dict:
+    """The distro's colors moved part of the way toward the wallpaper's (in CIELAB), on the
+    pack's own background and text: recognizably the distro, still sitting with the wallpaper."""
+    from .apps import from_lab, to_lab
+
+    def toward(a: str, b: str) -> str:
+        la, lb = to_lab(a), to_lab(b)
+        return from_lab(*(x + (y - x) * pull for x, y in zip(la, lb)))
+
+    acc, sec = distro_pair
+    return {**{k: theme[k] for k in THEME_KEYS},
+            "accent": toward(acc, theme["accent"]), "secondary": toward(sec, theme["secondary"])}
+
+
+def termwall_body(pack: dict, data: dict | None = None, folder: Path | None = None) -> dict:
+    """What theme.json gets for a pack: its palette and its look. logo "match" (the pack's own,
+    else "termwall_logo" in packs.json) swaps in the nearest distro's logo and colors, nudged
+    toward the wallpaper."""
+    look = dict(pack.get("termwall") or {})
+    logo = look.get("logo") or (data or {}).get("termwall_logo")
+    body = {k: pack["theme"][k] for k in THEME_KEYS}
+    if logo == "match":
+        colors = distro_colors(folder)
+        distro = nearest_distro(pack["theme"], colors) if colors else None
+        if distro:
+            body = matched_theme(pack["theme"], colors[distro])
+            look["logo"] = distro
+        else:
+            look.pop("logo", None)  # no logos.js (an older termwall): just the palette
+    elif logo:
+        look["logo"] = logo
+    if look:
+        body["style"] = look
+    return body
+
+
 def apply_theme(pack: dict) -> Path:
     """Palette → termwall/theme.json; the API hands it to the page, which swaps CSS variables.
     termwall is optional: without its folder there is nothing to recolor."""
     out = termwall_dir() / "theme.json"
     if not out.parent.is_dir():
         return out
-    body = {k: pack["theme"][k] for k in THEME_KEYS}
-    if pack.get("termwall"):  # this pack's own look (layout, clock, bars); termwall.json for the rest
-        body["style"] = pack["termwall"]
-    save_json(out, body)
+    try:
+        data = load_packs()
+    except (OSError, ValueError):
+        data = {}
+    save_json(out, termwall_body(pack, data, out.parent))
     return out
 
 POSTERS = STATE / "posters"

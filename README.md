@@ -207,6 +207,13 @@ styles. `livery termwall look PACK layout=minimal bars=dots` gives a pack its
 own; `livery termwall look all rotate=30` sets the rest (here: a different layout every
 30 minutes). In the board: `w` on a pack, or the settings tab.
 
+**A distro to match the wallpaper:** `livery termwall look PACK logo=match` (or `all
+logo=match` for every pack) shows the Linux distro whose colors sit nearest the wallpaper's:
+its logo, and its two colors moved a third of the way toward the wallpaper's, on the pack's
+own background. A blue wallpaper gets Arch, an orange one Ubuntu, a green one Mint or Void.
+`logo=arch` (or any distro, `windows`, `tux`, `none`) picks one outright and keeps the pack's
+colors. In the board: `w` on a pack → Logo.
+
 ## Apps
 
 `livery apps on discord|spotify|vivaldi|firefox|chrome`; `off` puts the original back. Each app

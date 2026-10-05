@@ -43,6 +43,12 @@ THEME_KEYS = ("bg", "accent", "secondary", "text", "dim", "faint")
 TERMWALL_LOOKS = {"layout": ("fetch", "board", "minimal", "htop", "portrait"),
                   "bars": ("blocks", "shade", "dots", "line")}
 
+
+def termwall_logo_ok(v) -> bool:
+    """match (the distro nearest the wallpaper), auto, windows, tux, none or a distro id."""
+    import re
+    return isinstance(v, str) and bool(re.fullmatch(r"match|auto|windows|tux|none|[a-z0-9-]{1,30}", v))
+
 # ─── hotkeys ─────────────────────────────────────────────────────────────────
 #
 # A list of slots, each a key combo — as many as you like (up to MAX_SLOTS). Presets fill
@@ -167,9 +173,10 @@ def validate(data: dict) -> dict:
             raise ValueError(f'{name}: "engine" is one of {", ".join(ENGINES)}')
         tw = p.get("termwall")
         if tw is not None and (not isinstance(tw, dict) or any(
-                k not in TERMWALL_LOOKS or v not in TERMWALL_LOOKS[k] for k, v in tw.items())):
+                not (k == "logo" and termwall_logo_ok(v)) and (k not in TERMWALL_LOOKS or v not in TERMWALL_LOOKS[k])
+                for k, v in tw.items())):
             raise ValueError(f'{name}: "termwall" is {{"layout": fetch|board|minimal|htop|portrait, '
-                             '"bars": blocks|shade|dots|line}')
+                             '"bars": blocks|shade|dots|line, "logo": match|auto|windows|tux|none|DISTRO}')
         if p.get("led") is not None and not is_hex(p["led"]):
             raise ValueError(f'{name}: "led" must be a #rrggbb color')
         if p.get("key"):
@@ -178,6 +185,8 @@ def validate(data: dict) -> dict:
             keys.append(canonical(p["key"]))
     if len(keys) != len(set(keys)):
         raise ValueError("two packs share a hotkey")
+    if data.get("termwall_logo") is not None and not termwall_logo_ok(data["termwall_logo"]):
+        raise ValueError('packs.json: "termwall_logo" is match, auto, windows, tux, none or a distro id')
     port = data.get("port")
     if port is not None and not (isinstance(port, int) and 1024 <= port <= 65535):
         raise ValueError('packs.json: "port" is a number 1024–65535')

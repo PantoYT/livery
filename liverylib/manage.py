@@ -809,10 +809,10 @@ def cmd_termwall(args: list[str]) -> None:
 
 
 def termwall_look(args: list[str]) -> None:
-    """livery termwall look PACK|all [layout=board] [bars=dots] [rotate=20] | none
+    """livery termwall look PACK|all [layout=board] [bars=dots] [logo=match|arch|...] [rotate=20] | none
     — one pack's own termwall look, or the look of every pack without one (termwall.json)."""
     if not args:
-        sys.exit("usage: livery termwall look PACK|all key=value ... (layout, bars; rotate for all) | none")
+        sys.exit("usage: livery termwall look PACK|all key=value ... (layout, bars, logo; rotate for all) | none")
     data = load_packs()
     target, rest = args[0], args[1:]
     wants: dict = {}
@@ -820,9 +820,13 @@ def termwall_look(args: list[str]) -> None:
         k, sep, v = a.partition("=")
         if a == "none":
             continue
-        if not sep or (k not in TERMWALL_LOOKS and not (k == "rotate" and target == "all")):
-            sys.exit(f"error: {a!r} — use layout=..., bars=...{' or rotate=MIN' if target == 'all' else ''}")
-        if k == "rotate":
+        if not sep or (k not in TERMWALL_LOOKS and k != "logo" and not (k == "rotate" and target == "all")):
+            sys.exit(f"error: {a!r} — use layout=..., bars=..., logo=...{' or rotate=MIN' if target == 'all' else ''}")
+        if k == "logo":
+            if not termwall_logo_ok(v):
+                sys.exit("error: logo is match (the distro nearest the wallpaper), auto, windows, tux, none or a distro id")
+            wants[k] = v
+        elif k == "rotate":
             if not v.isdigit() or int(v) > 1440:
                 sys.exit("error: rotate is minutes, 0-1440")
             wants[k] = int(v)
@@ -836,9 +840,21 @@ def termwall_look(args: list[str]) -> None:
             cur = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
         except ValueError:
             cur = {}
+        logo = wants.pop("logo", None)
         cur = {} if "none" in rest else {**cur, **wants}
+        if logo == "match" or "none" in rest:  # matching runs in livery on every switch, not in termwall
+            cur.pop("logo", None)
+            data["termwall_logo"] = "match" if logo == "match" else None
+            if data["termwall_logo"] is None:
+                data.pop("termwall_logo")
+        elif logo:
+            cur["logo"] = logo
+            data.pop("termwall_logo", None)
         save_json(f, cur)
-        print(f"termwall look for every pack: {cur or 'termwall defaults'}")
+        save_json(PACKS, validate(data))
+        print(f"termwall look for every pack: {cur or 'termwall defaults'}"
+              + ("; logo and colors: the distro nearest each wallpaper" if data.get("termwall_logo") == "match" else ""))
+        _reapply_current(data)
         return
     p = data["packs"].get(target)
     if p is None:
@@ -849,8 +865,17 @@ def termwall_look(args: list[str]) -> None:
         p["termwall"] = {**(p.get("termwall") or {}), **wants}
     save_json(PACKS, validate(data))
     print(f"{target}: termwall look {p.get('termwall') or 'the common one'}")
+    _reapply_current(data, only=target)
+
+
+def _reapply_current(data: dict, only: str | None = None) -> None:
+    """termwall restyles within a second when the current pack's look changed."""
     try:
-        if json.loads(config.CURRENT.read_text(encoding="utf-8")).get("pack") == target:
-            apply_theme(p)  # live: termwall restyles within a second
+        cur = json.loads(config.CURRENT.read_text(encoding="utf-8")).get("pack")
     except (OSError, ValueError):
-        pass
+        return
+    if cur in data["packs"] and (only is None or only == cur):
+        apply_theme(data["packs"][cur])
+        logo = json.loads((termwall_dir() / "theme.json").read_text(encoding="utf-8")).get("style", {}).get("logo")
+        if logo:
+            print(f"  now: logo {logo}")

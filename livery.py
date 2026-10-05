@@ -546,6 +546,27 @@ def selftest() -> int:
               and not (old / "liverylib" / "gone.py").exists(), "update: code replaced, packs.json kept")
     check(upd.version_of("v0.10.1") > upd.version_of("0.9.9") and upd.version_of("x") == (0,), "update: versions compare as numbers")
 
+    with tempfile.TemporaryDirectory() as td:
+        (Path(td) / "logos.js").write_text('window.DISTRO_LOGOS = {};\nwindow.DISTRO_COLORS = {"arch":["#1793d1","#4fb3e6"],'
+                                           '"ubuntu":["#e95420","#f2a17c"],"linuxmint":["#87cf3e","#d8e8c8"]};\n',
+                                           encoding="utf-8")
+        cols = distro_colors(Path(td))
+        check(set(cols) == {"arch", "ubuntu", "linuxmint"}, "termwall: distro colors read from logos.js")
+        blue = {**theme, "accent": "#2a8fd8", "secondary": "#5aaee0"}
+        orange = {**theme, "accent": "#f06a30", "secondary": "#e8a080"}
+        check(nearest_distro(blue, cols) == "arch" and nearest_distro(orange, cols) == "ubuntu",
+              "termwall: the nearest distro to a blue / an orange wallpaper")
+        body = termwall_body({"theme": blue, "termwall": {"logo": "match", "layout": "htop"}}, {}, Path(td))
+        check(body["style"] == {"logo": "arch", "layout": "htop"} and body["bg"] == blue["bg"]
+              and body["accent"] not in (blue["accent"], "#1793d1"), "termwall: match = the distro's logo, colors nudged toward the wallpaper")
+        body = termwall_body({"theme": blue}, {"termwall_logo": "match"}, Path(td))
+        check(body["style"]["logo"] == "arch", "termwall: packs.json termwall_logo=match covers packs without a logo")
+        check(termwall_body({"theme": blue, "termwall": {"logo": "nixos"}}, {}, Path(td))["accent"] == blue["accent"],
+              "termwall: a fixed logo keeps the pack's colors")
+    raises(lambda: validate({"monitor": "Monitor0", "packs": {"x": {"image": "a.png", "theme": theme,
+                                                                  "termwall": {"logo": "../evil"}}}}),
+           "termwall: a bad logo is refused")
+
     from liverylib.screens import positions
     two =[{"n": 1, "rect": (2560, 0, 4480, 1080)}, {"n": 2, "rect": (0, 0, 2560, 1440)}]
     check(positions(two) == {1: "right", 2: "left"}, "monitor positions from the layout")

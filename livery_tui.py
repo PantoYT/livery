@@ -369,7 +369,7 @@ ACTIONS = [
     ("bake", "Bake a WE scene into a loop / play it live again"),
     ("poster", "Re-grab a WE scene's poster frame"),
     ("remove", "Delete the pack for good"),
-    ("termwall_look", "termwall's look for this pack: layout, bars"),
+    ("termwall_look", "termwall's look for this pack: layout, bars, logo (or the distro nearest the wallpaper)"),
     ("screen_default", "What a monitor shows when a pack says nothing (e.g. termwall)"),
     ("screen_name", "Name a monitor"),
     ("screen_main", "Which monitor shows the packs"),
@@ -1502,12 +1502,16 @@ class LiveryApp(App):
         return " · ".join(f"{k} {cur[k]}" for k in ("layout", "bars", "rotate") if k in cur) or "defaults"
 
     def ask_look(self, who: str, target: str, rotate: bool = False) -> None:
-        """layout → bars (→ rotation), each with "keep" — then one CLI call."""
+        """layout → bars → logo (→ rotation), each with "keep" — then one CLI call."""
         steps = [("layout", "Layout", [("fetch", "fetch: the fastfetch screen"), ("board", "board: boxes, like btop"),
                                        ("htop", "htop: meters and a big process table"),
                                        ("minimal", "minimal: the clock and one line"),
                                        ("portrait", "portrait: for a monitor on its side")]),
-                 ("bars", "Bars", [(b, b) for b in livery.TERMWALL_LOOKS["bars"]])]
+                 ("bars", "Bars", [(b, b) for b in livery.TERMWALL_LOOKS["bars"]]),
+                 ("logo", "Logo", [("match", "match the wallpaper: the nearest distro's logo and colors"),
+                                   ("auto", "this system's"), ("windows", "Windows"), ("arch", "Arch"),
+                                   ("ubuntu", "Ubuntu"), ("fedora", "Fedora"), ("debian", "Debian"),
+                                   ("nixos", "NixOS"), ("linuxmint", "Mint"), ("tux", "Tux"), ("none", "none")])]
         if rotate:
             steps.append(("rotate", "Change the layout by itself", [("0", "never"), ("10", "every 10 minutes"),
                                                                     ("30", "every 30 minutes"), ("60", "every hour")]))

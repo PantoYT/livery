@@ -173,12 +173,42 @@ def termwall_settings(folder: Path | None = None) -> dict:
         return {}
 
 
-def open_in_editor(path: Path) -> None:
-    """The app Windows associates with the file type, Notepad if there is none."""
+def editor_for(path: Path) -> list[str] | None:
+    """$LIVERY_EDITOR / $EDITOR, else the app Windows associates with the extension (None:
+    os.startfile), else VS Code, else Notepad. A .toml file has no app on a fresh Windows."""
+    import shlex
+    import shutil
+    for var in ("LIVERY_EDITOR", "EDITOR"):
+        if os.environ.get(var):
+            return [*shlex.split(os.environ[var], posix=os.name != "nt"), str(path)]
+    if os.name != "nt":
+        return ["xdg-open", str(path)]
+    import winreg
+    ext = path.suffix
     try:
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                       rf"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{ext}\UserChoice"))
+        return None
+    except OSError:
+        pass
+    try:
+        prog = winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, ext)
+        if prog:
+            winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, rf"{prog}\shell\open\command"))
+            return None
+    except OSError:
+        pass
+    code = shutil.which("code")
+    return [code, str(path)] if code else ["notepad.exe", str(path)]
+
+
+def open_in_editor(path: Path) -> None:
+    cmd = editor_for(path)
+    if cmd is None:
         os.startfile(str(path))  # type: ignore[attr-defined]
-    except (OSError, AttributeError):
-        subprocess.Popen(["notepad.exe" if os.name == "nt" else os.environ.get("EDITOR", "xdg-open"), str(path)])
+    else:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         creationflags=0x08000000 if os.name == "nt" and cmd[0].lower().endswith(".cmd") else 0)
 
 
 def setting(key: str, path: Path = PACKS):

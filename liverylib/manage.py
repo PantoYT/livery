@@ -913,8 +913,12 @@ def cmd_config(args: list[str]) -> None:
     f = settings.path_for(PACKS)
     if not f.exists():
         load_packs()  # creates it from packs.json
-    open_in_editor(f)
-    print(f"{f}\nsave it and the next key press uses it; livery check if something doesn't apply")
+    try:
+        open_in_editor(f)
+        print(f"opening {f}")
+    except OSError as e:
+        print(f"{f}\n(could not open an editor: {e}; set EDITOR, or open the file yourself)")
+    print("save it and the next key press uses it; livery check if something doesn't apply")
 
 
 def cmd_check(args: list[str]) -> None:

@@ -1056,6 +1056,8 @@ class LiveryApp(App):
             ("termwall_look", "termwall look", self.common_look(tw), "for packs without their own (w on a pack)"),
             ("termwall_style", "termwall settings", self.termwall_settings_text(tw),
              "hide, clock, date, prompt, private, font, scale, effects"),
+            ("settings_file", "Settings file", "settings.toml", "Enter: open it (every setting, its choices in comments)"),
+            ("termwall_file", "termwall's settings file", "termwall.toml", "Enter: open it"),
             ("port", "Listener port", str(livery.LIVERY_PORT), "change only when another program needs it"),
             ("listener", "Listener", {"livery": "running", "free": "NOT RUNNING", "other": "port taken"}[self._listener],
              "Enter starts / restarts it"),
@@ -1103,6 +1105,10 @@ class LiveryApp(App):
         elif key == "port":
             self.push_screen(Prompt("Port number, or 'auto' for a free one:", "auto", "auto"),
                              lambda s: s and self.quick(livery.cmd_port, [s]))
+        elif key == "settings_file":
+            self.quick(livery.cmd_config, [])
+        elif key == "termwall_file":
+            self.quick(livery.cmd_config, ["termwall"])
         elif key == "listener":
             self.action_listener()
         elif key == "version":
@@ -1514,12 +1520,14 @@ class LiveryApp(App):
     SECTIONS = ("prompt", "logo", "info", "clock", "cpu", "cores", "gpu", "memory", "disks", "network",
                 "procs", "swatches", "music", "status")
 
+    # termwall.toml lists every setting; only what differs from these is worth a row's space
+    TERMWALL_DEFAULTS = {"layout": "fetch", "bars": "blocks", "rotate": 0, "clock": "24h", "seconds": True,
+                         "date": "long", "hide": [], "prompt": "fastfetch --live", "private": False,
+                         "font": "cascadia", "scale": 1.0, "effects": []}
+
     def termwall_settings_text(self, tw) -> str:
-        try:
-            cur = json.loads((tw / "termwall.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            cur = {}
-        keys = [k for k, _, _ in self.TERMWALL_SETTINGS if k in cur]
+        cur = livery.termwall_settings(tw)
+        keys = [k for k, _, _ in self.TERMWALL_SETTINGS if k in cur and cur[k] != self.TERMWALL_DEFAULTS.get(k)]
         return ", ".join(f"{k} {','.join(cur[k]) if isinstance(cur[k], list) else cur[k]}" for k in keys) or "defaults"
 
     def ask_termwall_setting(self) -> None:
@@ -1545,11 +1553,9 @@ class LiveryApp(App):
         self.push_screen(Choice("termwall: which setting?", [(k, label) for k, label, _ in self.TERMWALL_SETTINGS]), picked)
 
     def common_look(self, tw) -> str:
-        try:
-            cur = json.loads((tw / "termwall.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            cur = {}
-        return " · ".join(f"{k} {cur[k]}" for k in ("layout", "bars", "rotate") if k in cur) or "defaults"
+        cur = livery.termwall_settings(tw)
+        return " · ".join(f"{k} {cur[k]}" for k in ("layout", "bars", "rotate")
+                          if k in cur and cur[k] != self.TERMWALL_DEFAULTS[k]) or "defaults"
 
     def ask_look(self, who: str, target: str, rotate: bool = False) -> None:
         """layout → bars → logo (→ rotation), each with "keep" — then one CLI call."""

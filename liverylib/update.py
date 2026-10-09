@@ -23,7 +23,7 @@ from pathlib import Path
 from .config import HERE, HOME
 
 RELEASES = "https://api.github.com/repos/PantoYT/livery/releases/latest"
-KEEP = {"packs.json", "packs.json.bak", "state", "plugins", "media",  # a portable setup's own things
+KEEP = {"packs.json", "packs.json.bak", "settings.toml", "state", "plugins", "media",  # a portable setup's own things
         "python", "unins000.exe", "unins000.dat"}  # the installer's Python and uninstaller
 OWN_CODE = ("liverylib", "integrations")  # .py files missing from the new version go from here
 

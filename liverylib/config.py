@@ -146,7 +146,54 @@ def read_json(path: Path):
                              f"{chr(10)}    {line.strip()[:120]}{hint}") from None
 
 def load_packs(path: Path = PACKS) -> dict:
-    return validate(read_json(path))
+    """packs.json with settings.toml (the global settings, commented) laid over it. The first
+    time, the global settings move out of packs.json into a new settings.toml."""
+    from . import settings
+    data = read_json(path)
+    if path.name == "packs.json" and not settings.path_for(path).exists() and isinstance(data, dict) and "packs" in data:
+        try:
+            save_json(path, data)  # splits: settings.toml + packs.json without them
+        except OSError:
+            return validate(data)
+    return validate(settings.merge(data, path))
+
+
+def termwall_settings(folder: Path | None = None) -> dict:
+    """termwall's own settings: termwall.toml (1.2+), else termwall.json (1.1). Display only;
+    changes go through termwall --style so termwall validates them."""
+    folder = folder or termwall_dir()
+    try:
+        f = folder / "termwall.toml"
+        if f.exists():
+            import tomllib
+            return tomllib.loads(f.read_text(encoding="utf-8"))
+        v = json.loads((folder / "termwall.json").read_text(encoding="utf-8"))
+        return v if isinstance(v, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def open_in_editor(path: Path) -> None:
+    """The app Windows associates with the file type, Notepad if there is none."""
+    try:
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    except (OSError, AttributeError):
+        subprocess.Popen(["notepad.exe" if os.name == "nt" else os.environ.get("EDITOR", "xdg-open"), str(path)])
+
+
+def setting(key: str, path: Path = PACKS):
+    """One global setting without validating everything: settings.toml, else packs.json."""
+    from . import settings
+    try:
+        f = settings.path_for(path)
+        if f.exists():
+            import tomllib
+            v = tomllib.loads(f.read_text(encoding="utf-8")).get(key)
+            if v is not None:
+                return v
+        return json.loads(path.read_text(encoding="utf-8")).get(key)
+    except (OSError, ValueError):
+        return None
 
 def validate(data: dict) -> dict:
     if not str(data.get("monitor", "")).startswith("Monitor"):
@@ -204,6 +251,10 @@ def engine_of(data: dict) -> str:
 
 def save_json(path: Path, data) -> None:
     import time
+    if path.name == "packs.json" and isinstance(data, dict) and "packs" in data:
+        from . import settings  # the global settings go to settings.toml, the rest stays here
+        own, data = settings.split(data)
+        settings.write(settings.path_for(path), own)
     text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
     if path.name == "packs.json" and path.exists():
         try:  # the previous good version, for when an edit by hand goes wrong
@@ -237,7 +288,7 @@ def termwall_dir() -> Path:
     if os.environ.get("LIVERY_TERMWALL"):
         return Path(os.environ["LIVERY_TERMWALL"])
     try:
-        cfg = json.loads(PACKS.read_text(encoding="utf-8")).get("termwall")
+        cfg = setting("termwall")
         if cfg:
             return Path(cfg)
     except (OSError, ValueError):
@@ -306,7 +357,7 @@ def we_exe() -> Path:
     if os.environ.get("LIVERY_WE_EXE"):
         return Path(os.environ["LIVERY_WE_EXE"])
     try:
-        cfg = json.loads(PACKS.read_text(encoding="utf-8")).get("we_exe")
+        cfg = setting("we_exe")
         if cfg:
             return Path(cfg)
     except (OSError, ValueError):
@@ -360,7 +411,7 @@ def _port() -> int:
     try:
         if os.environ.get("LIVERY_PORT"):
             return int(os.environ["LIVERY_PORT"])
-        return int(json.loads(PACKS.read_text(encoding="utf-8")).get("port") or DEFAULT_PORT)
+        return int(setting("port") or DEFAULT_PORT)
     except (OSError, ValueError, TypeError):
         return DEFAULT_PORT
 

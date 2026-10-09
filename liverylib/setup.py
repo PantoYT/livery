@@ -48,8 +48,9 @@ def setup(args: list[str]) -> None:
     from .switch import lively_exe, lively_data_dir
     HOME.mkdir(parents=True, exist_ok=True)
     try:
-        data = json.loads(PACKS.read_text(encoding="utf-8"))
-        print(f"livery setup — updating {PACKS}")
+        from . import settings
+        data = settings.merge(json.loads(PACKS.read_text(encoding="utf-8")), PACKS)
+        print(f"livery setup — updating {PACKS} and {settings.path_for(PACKS).name}")
     except (OSError, ValueError):
         data = {"packs": {}}
         print(f"livery setup — your settings go to {HOME}")

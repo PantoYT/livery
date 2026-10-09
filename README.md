@@ -77,8 +77,19 @@ explains it all.
 Everything the board does is also a command (below), and the board calls the same code, so
 the two never disagree.
 
-**Where your setup lives**: `packs.json`, `state/` and `plugins/` go to `LIVERY_HOME` if set,
-else next to the code if a `packs.json` is there (portable), else `%APPDATA%\livery`.
+**Where your setup lives**: `settings.toml`, `packs.json`, `state/` and `plugins/` go to
+`LIVERY_HOME` if set, else next to the code if a `packs.json` is there (portable), else
+`%APPDATA%\livery`.
+
+**Settings by hand**: `livery config` opens `settings.toml`, the global settings (engine,
+hotkeys, apps and their intensity, LEDs, WLED, mute, transitions, port, logon pack). Each one
+has a comment with what it does and what it accepts; a setting that isn't set is a
+commented-out line with its default, so removing the `#` sets it. Save, and the next key press
+uses it (the port after `livery restart`). `livery check` names a line livery can't use. The
+packs themselves, screens and the schedule stay in `packs.json`, which the board and the
+commands manage. A `packs.json` from 0.3.0 or older moves its global settings into
+`settings.toml` the first time this version reads it. `livery config termwall` opens termwall's
+own `termwall.toml` the same way.
 
 ## Commands
 
@@ -112,6 +123,8 @@ livery hotkeys set N COMBO              any combo for slot N, e.g. ctrl+shift+f1
 livery screens main N | default SCREEN WHAT|none   the main monitor / a monitor's default
 livery leds [on|off NAME | wled HOST]   lights that follow the palette
 livery termwall [FOLDER|none]           where termwall lives
+livery config [termwall]                open settings.toml (or termwall's termwall.toml) to edit
+livery check                            which line of settings.toml / packs.json is wrong
 livery mute [on|off]                    wallpaper sound in Wallpaper Engine / Lively
 livery port [N|auto]                    the listener's local port (default 9003)
 livery listen                           hotkey listener
@@ -148,7 +161,7 @@ it back.
 
 ## Engines and screens
 
-`"engine"` in packs.json (`livery engine …`) picks who shows the wallpapers:
+`engine` in settings.toml (`livery engine …`) picks who shows the wallpapers:
 
 | engine | shows | notes |
 |---|---|---|
@@ -236,10 +249,10 @@ keeps its default look; only colors move.
 
 ## LEDs
 
-`"leds": ["openrgb", "wled"]` in `packs.json`, any subset, plus LED plugins by name. They
+`leds = ["openrgb", "wled"]` in `settings.toml`, any subset, plus LED plugins by name. They
 run side by side and can never block a switch. Pastel screen accents look white on LEDs, so
 the LED color is the same hue at full saturation (or a pack's own `"led"`). Per device the
-color can come from another palette role: `"led_roles": {"wled": "secondary"}`.
+color can come from another palette role: `led_roles = { wled = "secondary" }`.
 
 **OpenRGB** (`orgb.py`, SDK protocol v3): **Static** mode on every device, which the hardware
 keeps on its own (in Direct mode RAM goes dark without constant refreshes). Empty addressable
@@ -277,7 +290,7 @@ merge_block, intensity`). A plugin that fails never blocks a switch.
 
 ## Local servers
 
-The media server (`127.0.0.1:9003`, or `"port"` in packs.json) only answers requests that carry a random per-start token
+The media server (`127.0.0.1:9003`, or `port` in settings.toml) only answers requests that carry a random per-start token
 (written next to the wallpaper page as `token.js`) and a loopback `Host` header; `/palette`
 (colors only) is open to local app themes. A web page in a browser can't read your disk, so
 it can't learn the token; the wallpaper reloads itself when the token changes.

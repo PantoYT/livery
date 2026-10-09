@@ -836,24 +836,22 @@ def termwall_look(args: list[str]) -> None:
             sys.exit(f"error: {k} is one of {', '.join(TERMWALL_LOOKS[k])}")
         else:
             wants[k] = v
-    if target == "all":
-        f = termwall_dir() / "termwall.json"
-        try:
-            cur = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
-        except ValueError:
-            cur = {}
+    if target == "all":  # termwall's own settings file, changed by termwall (it validates)
         logo = wants.pop("logo", None)
-        cur = {} if "none" in rest else {**cur, **wants}
+        sets = [(k, "default") for k in ("layout", "bars", "rotate")] if "none" in rest else \
+            [(k, str(v)) for k, v in wants.items()]
         if logo == "match" or "none" in rest:  # matching runs in livery on every switch, not in termwall
-            cur.pop("logo", None)
+            sets.append(("logo", "default"))
             data["termwall_logo"] = "match" if logo == "match" else None
             if data["termwall_logo"] is None:
                 data.pop("termwall_logo")
         elif logo:
-            cur["logo"] = logo
+            sets.append(("logo", logo))
             data.pop("termwall_logo", None)
-        save_json(f, cur)
+        for k, v in sets:
+            termwall_run(["--style", k, v])
         save_json(PACKS, validate(data))
+        cur = {k: v for k, v in termwall_settings().items() if k in ("layout", "bars", "rotate", "logo")}
         print(f"termwall look for every pack: {cur or 'termwall defaults'}"
               + ("; logo and colors: the distro nearest each wallpaper" if data.get("termwall_logo") == "match" else ""))
         _reapply_current(data)
@@ -887,14 +885,53 @@ def termwall_style(args: list[str]) -> None:
     """livery termwall style [KEY VALUE | KEY default | reset] — termwall's settings
     (hide, clock, date, prompt, private, font, scale, effects...), passed to termwall itself.
     A pack's own layout, bars and logo: livery termwall look PACK ..."""
+    print(termwall_run(["--style", *args]))
+
+
+def termwall_run(args: list[str]) -> str:
+    """termwall_api.py ARGS with the installed termwall's own Python; its output, or exit
+    with its error."""
     script = termwall_dir() / "termwall_api.py"
     if not script.exists():
         sys.exit(f"error: no termwall in {termwall_dir()} — livery termwall FOLDER, or install termwall")
-    py = termwall_dir() / "python" / "python.exe"  # the installed termwall's own Python
+    py = termwall_dir() / "python" / "python.exe"
     exe = str(py) if py.exists() else sys.executable
-    r = subprocess.run([exe, str(script), "--style", *args], capture_output=True, text=True,
-                       creationflags=0x08000000 if os.name == "nt" else 0)
+    r = subprocess.run([exe, str(script), *args], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", creationflags=0x08000000 if os.name == "nt" else 0)
     out = (r.stdout + r.stderr).strip()
     if r.returncode != 0:
-        sys.exit(out or f"error: termwall --style failed ({r.returncode})")
-    print(out)
+        sys.exit(out or f"error: termwall {' '.join(args)} failed ({r.returncode})")
+    return out
+
+
+def cmd_config(args: list[str]) -> None:
+    """livery config [termwall] — open settings.toml (or termwall's termwall.toml) in an editor."""
+    from . import settings
+    if args and args[0] == "termwall":
+        print(termwall_run(["--config"]))
+        return
+    f = settings.path_for(PACKS)
+    if not f.exists():
+        load_packs()  # creates it from packs.json
+    open_in_editor(f)
+    print(f"{f}\nsave it and the next key press uses it; livery check if something doesn't apply")
+
+
+def cmd_check(args: list[str]) -> None:
+    """livery check — is settings.toml (and packs.json) usable; termwall's file too."""
+    from . import settings
+    f = settings.path_for(PACKS)
+    try:
+        load_packs()
+        print(f"{f.name} and {PACKS.name}: fine")
+    except ValueError as e:
+        print(f"error: {e}")
+        if not (termwall_dir() / "termwall_api.py").exists():
+            sys.exit(1)
+    if (termwall_dir() / "termwall_api.py").exists():
+        script = termwall_dir() / "termwall_api.py"
+        py = termwall_dir() / "python" / "python.exe"
+        r = subprocess.run([str(py) if py.exists() else sys.executable, str(script), "--check"], capture_output=True,
+                           text=True, encoding="utf-8", errors="replace",
+                           creationflags=0x08000000 if os.name == "nt" else 0)
+        print((r.stdout + r.stderr).strip() or "termwall: no --check in this version")

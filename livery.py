@@ -56,6 +56,10 @@ is there, else %APPDATA%/livery. Start from packs.example.json.
                                         private, font, scale, effects (passed to termwall)
                                         termwall's look for one pack, or for all the others
     livery leds [on|off NAME | wled HOST [BRI] | role NAME ROLE]   lights that follow the palette
+    livery config                       open settings.toml: every global setting, with its choices
+                                        in comments (packs stay in packs.json)
+    livery config termwall              open termwall's own settings file
+    livery check                        which line of settings.toml / packs.json is wrong
     livery mute [on|off]                wallpaper sound (Wallpaper Engine / Lively); on = stays muted
     livery port [N|auto]                the listener's local port (default 9003); auto = a free one
     livery listen                       hotkey listener (install.ps1 starts it at logon)
@@ -578,6 +582,47 @@ def selftest() -> int:
     two =[{"n": 1, "rect": (2560, 0, 4480, 1080)}, {"n": 2, "rect": (0, 0, 2560, 1440)}]
     check(positions(two) == {1: "right", 2: "left"}, "monitor positions from the layout")
     check(positions(two[:1]) == {1: "only"}, "one monitor")
+
+    # settings.toml: global settings move out of packs.json, hand edits apply, saves keep them
+    import tomllib
+    from liverylib import settings as lsettings
+    with tempfile.TemporaryDirectory() as td:
+        pj = Path(td) / "packs.json"
+        pack = {"image": "a.png", "theme": {k: "#101010" for k in THEME_KEYS}}
+        orig = {"monitor": "Monitor1", "packs": {"a": pack}, "engine": "lively", "apps": ["discord"],
+                "apps_intensity": 15, "wled": {"host": "10.0.0.5", "bri": 50}, "mute": True,
+                "auto": {"schedule": []}}
+        pj.write_text(json.dumps(orig), encoding="utf-8")
+        d = load_packs(pj)
+        st = lsettings.path_for(pj)
+        check(d == validate(json.loads(json.dumps(orig))), "settings.toml: nothing lost moving out of packs.json")
+        rest_keys = set(json.loads(pj.read_text(encoding="utf-8")))
+        check(rest_keys == {"packs", "auto"}, f"settings.toml: packs.json keeps only packs and the schedule ({rest_keys})")
+        text = st.read_text(encoding="utf-8")
+        check('engine = "lively"' in text and "# choices: we | lively | windows" in text and "# port = 9003" in text,
+              "settings.toml: values, choices and defaults are in it")
+        un = "\n".join(line[2:] if line.startswith("# ") and line[2:].split(" = ")[0] in lsettings.KEYS else line
+                       for line in text.splitlines())
+        check(lsettings.check(tomllib.loads(un)) == [], "settings.toml: every commented line is valid once uncommented")
+        st.write_text(text.replace("# port = 9003", "port = 9010").replace("mute = true", "mute = false"), encoding="utf-8")
+        d = load_packs(pj)
+        check(d["port"] == 9010 and d["mute"] is False, "settings.toml: a hand edit applies")
+        save_json(pj, {**d, "apps_intensity": 30})
+        d = load_packs(pj)
+        check(d["port"] == 9010 and d["apps_intensity"] == 30 and "port" not in json.loads(pj.read_text(encoding="utf-8")),
+              "settings.toml: a command's save keeps the hand edit")
+        st.write_text(st.read_text(encoding="utf-8").replace('engine = "lively"', 'engine = "lively'), encoding="utf-8")
+        try:
+            load_packs(pj)
+            check(False, "settings.toml: broken TOML is reported")
+        except ValueError as e:
+            check("not valid TOML" in str(e), "settings.toml: broken TOML is reported")
+        st.write_text(st.read_text(encoding="utf-8").replace('engine = "lively', 'engine = "wee"'), encoding="utf-8")
+        try:
+            load_packs(pj)
+            check(False, "settings.toml: a bad value is reported")
+        except ValueError as e:
+            check("engine" in str(e) and "we | lively | windows" in str(e), "settings.toml: a bad value is reported")
     print(f"selftest: {ok}/{ok + fail} OK")
     return 0 if fail == 0 else 1
 
@@ -669,6 +714,10 @@ def main(argv: list[str]) -> int:
         cmd_leds(rest)
     elif cmd == "mute":
         cmd_mute(rest)
+    elif cmd == "config":
+        cmd_config(rest)
+    elif cmd == "check":
+        cmd_check(rest)
     elif cmd == "port":
         cmd_port(rest)
     elif cmd == "selftest":

@@ -1514,7 +1514,10 @@ class LiveryApp(App):
         ("font", "font", [(f, f) for f in ("cascadia", "jetbrains", "fira", "iosevka", "consolas", "system")]),
         ("scale", "size", [("0.8", "0.8 (smaller, fits more)"), ("0.9", "0.9"), ("1.0", "1.0"), ("1.1", "1.1 (bigger)")]),
         ("effects", "effects", [("none", "none"), ("crt", "CRT: scanlines and a vignette"), ("glow", "glow"),
-                                ("crt,glow", "both")]),
+                                ("crt,glow", "CRT and glow"), ("crt,glow,curve,noise", "the whole tube: CRT, glow, curve, noise"),
+                                ("flicker", "flicker"), ("roll", "roll: a band rolling down"),
+                                ("chroma", "chroma: red/cyan fringes"), ("curve", "curve: rounded tube corners"),
+                                ("noise", "noise: film grain")]),
         ("reset", "reset every setting", None),
     ]
     SECTIONS = ("prompt", "logo", "info", "clock", "cpu", "cores", "gpu", "memory", "disks", "network",

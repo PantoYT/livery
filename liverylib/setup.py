@@ -180,7 +180,7 @@ def setup(args: list[str]) -> None:
     print(f"\nsaved {PACKS}")
     if data.get("mute"):
         from .switch import set_mute
-        print("  " + set_mute(data, True))
+        print("  wallpaper sound: off (" + set_mute(data, True) + "); it stays off after restarts")
 
     # 7. first pack
     if not data["packs"]:
@@ -198,8 +198,9 @@ def setup(args: list[str]) -> None:
         print("  · videos and baking need ffmpeg — install.ps1 -Ffmpeg gets it (optional)")
     print("  · livery             the board: add pictures and Workshop wallpapers, switch, colors"
           " (press ? there for help)")
-    print("  · livery listen      the hotkeys (install.ps1 sets it to start at logon)")
-    print("  · livery mute on     silence Wallpaper Engine / Lively wallpapers")
+    print("  · livery listen      the hotkeys (they also start by themselves at logon)")
+    if engine in ("we", "lively") and not data.get("mute"):
+        print("  · livery mute on     silence Wallpaper Engine / Lively wallpapers")
 
     # 9. the listener: started now when the logon task exists and nothing runs yet
     try:

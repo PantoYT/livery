@@ -40,7 +40,7 @@ WT_SETTINGS = Path(os.environ.get("LOCALAPPDATA", "")) / (
 THEME_KEYS = ("bg", "accent", "secondary", "text", "dim", "faint")
 
 # termwall's looks (its termwall_api.py STYLE_CHOICES): a pack's "termwall" picks one
-TERMWALL_LOOKS = {"layout": ("fetch", "board", "minimal", "htop", "portrait"),
+TERMWALL_LOOKS = {"layout": ("fetch", "board", "minimal", "htop", "portrait", "phone"),
                   "bars": ("blocks", "shade", "dots", "line")}
 
 

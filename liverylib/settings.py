@@ -90,7 +90,8 @@ SPEC = [
      _int_in(0, 10000)),
     ("monitor", ["Wallpaper Engine's name for the main monitor (livery setup finds it)"], "Monitor1, Monitor2, ...",
      "Monitor1", lambda v: isinstance(v, str) and v.startswith("Monitor")),
-    ("termwall", ["termwall's folder, if livery doesn't find it by itself"], "a folder", None, _path),
+    ("termwall", ["termwall's folder, if livery doesn't find it by itself; \"off\" = livery leaves",
+                  "termwall's colors alone (livery termwall off / auto)"], "a folder | off", None, _path),
     ("we_exe", ["wallpaper64.exe (or 32), if livery doesn't find Wallpaper Engine by itself"], "a file", None, _path),
     ("lively_exe", ["Lively.exe, if livery doesn't find Lively by itself"], "a file", None, _path),
 ]

@@ -50,7 +50,8 @@ is there, else %APPDATA%/livery. Start from packs.example.json.
     livery hotkeys [PRESET [N]]         show slots / N slots from a preset: ctrl-alt, ctrl-alt-numpad, fkeys
     livery hotkeys set N COMBO          set slot N to any combo, e.g. ctrl+shift+f1 (count+1 adds one)
     livery hotkeys add COMBO | remove N as many slots as you like; a removed slot's pack goes to the stash
-    livery termwall [FOLDER|none]       where termwall lives (it follows the palette)
+    livery termwall [FOLDER|auto|off]   where termwall lives (it follows the palette); off = livery
+                                        stops coloring it, termwall's own theme decides
     livery termwall look PACK|all layout=board bars=dots logo=match|arch [rotate=20] | none
     livery termwall style [KEY VALUE]   termwall's own settings: hide, clock, date, prompt,
                                         private, font, scale, effects (passed to termwall)

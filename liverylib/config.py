@@ -158,6 +158,11 @@ def load_packs(path: Path = PACKS) -> dict:
     return validate(settings.merge(data, path))
 
 
+def termwall_linked() -> bool:
+    """False after livery termwall off: no theme.json, termwall keeps its own colors."""
+    return setting("termwall") != "off"
+
+
 def termwall_settings(folder: Path | None = None) -> dict:
     """termwall's own settings: termwall.toml (1.2+), else termwall.json (1.1). Display only;
     changes go through termwall --style so termwall validates them."""
@@ -319,7 +324,7 @@ def termwall_dir() -> Path:
         return Path(os.environ["LIVERY_TERMWALL"])
     try:
         cfg = setting("termwall")
-        if cfg:
+        if cfg and cfg != "off":  # off: livery leaves the colors alone, but still knows the folder
             return Path(cfg)
     except (OSError, ValueError):
         pass

@@ -140,7 +140,7 @@ def apply_theme(pack: dict) -> Path:
     """Palette → termwall/theme.json; the API hands it to the page, which swaps CSS variables.
     termwall is optional: without its folder there is nothing to recolor."""
     out = termwall_dir() / "theme.json"
-    if not out.parent.is_dir():
+    if not out.parent.is_dir() or not termwall_linked():
         return out
     try:
         data = load_packs()

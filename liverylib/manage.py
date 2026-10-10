@@ -764,7 +764,9 @@ def cmd_leds(args: list[str]) -> None:
 
 
 def cmd_termwall(args: list[str]) -> None:
-    """livery termwall [FOLDER|none] — where termwall lives (it gets the palette on every switch)."""
+    """livery termwall [FOLDER|auto|off] — where termwall lives (it gets the palette on every
+    switch); auto finds it; off leaves termwall's colors alone (its own theme) and removes the
+    theme.json livery wrote."""
     data = load_packs()
     if not args:
         tw = termwall_dir()
@@ -785,7 +787,18 @@ def cmd_termwall(args: list[str]) -> None:
         return termwall_style(args[1:])
     side = "--side" in args
     args = [a for a in args if a != "--side"]
-    if args[0] == "none":
+    if args[0] in ("off", "none"):
+        tw = termwall_dir()
+        data["termwall"] = "off"
+        save_json(PACKS, validate(data))
+        try:
+            (tw / "theme.json").unlink()
+        except OSError:
+            pass
+        print(f"termwall: off. livery no longer colors it; its own settings decide ({tw / 'termwall.toml'})."
+              "  livery termwall auto turns it back on")
+        return
+    if args[0] == "auto":
         data.pop("termwall", None)
     else:
         folder = Path(" ".join(args).strip().strip('"'))

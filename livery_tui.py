@@ -1051,8 +1051,9 @@ class LiveryApp(App):
             ("transition", "Transition", f"{t.get('style', 'fade')} {t.get('ms', 350)} ms",
              "how a picture fades in (packs can override)"),
             ("auto", "At logon / schedule / shuffle", f"logon: {boot} · schedule: {sched} · shuffle: {shuffle}", ""),
-            ("termwall", "termwall folder", str(tw) if (tw / "index.html").exists() else "not found",
-             "github.com/PantoYT/termwall"),
+            ("termwall", "termwall folder", (str(tw) if (tw / "index.html").exists() else "not found")
+             + ("" if livery.termwall_linked() else " (off: livery doesn't color it)"),
+             "Enter: a folder, auto, or off"),
             ("termwall_look", "termwall look", self.common_look(tw), "for packs without their own (w on a pack)"),
             ("termwall_style", "termwall settings", self.termwall_settings_text(tw),
              "hide, clock, date, prompt, private, font, scale, effects"),
@@ -1096,7 +1097,7 @@ class LiveryApp(App):
         elif key == "auto":
             self.action_auto()
         elif key == "termwall":
-            self.push_screen(Prompt("termwall's folder (where index.html is), or 'none':", r"C:\Users\me\termwall"),
+            self.push_screen(Prompt("termwall's folder (where index.html is), 'auto' to find it, or 'off' so livery leaves its colors alone:", "auto"),
                              lambda s: s and self.quick(livery.cmd_termwall, [s]))
         elif key == "termwall_look":
             self.ask_look("every pack without its own look", "all", rotate=True)

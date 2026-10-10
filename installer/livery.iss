@@ -40,6 +40,9 @@ Name: "vencord"; Description: "Vencord - lets livery color Discord (modifies you
 Name: "spicetify"; Description: "Spicetify - lets livery color Spotify (modifies your Spotify install)"; Flags: unchecked
 Name: "ffmpeg"; Description: "ffmpeg - video wallpapers and baking Wallpaper Engine scenes"; Flags: unchecked
 
+[Messages]
+FinishedLabel=Setup has finished installing [name] on your computer.%n%nThe livery command works in terminals opened from now on: close every open terminal window (all of Windows Terminal, not just a tab) and open a new one.
+
 [Files]
 Source: "..\build\stage\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 

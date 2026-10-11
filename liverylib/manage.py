@@ -768,9 +768,18 @@ def cmd_termwall(args: list[str]) -> None:
     switch); auto finds it; off leaves termwall's colors alone (its own theme) and removes the
     theme.json livery wrote."""
     data = load_packs()
+    usage = ("livery termwall                  where termwall is, and whether livery colors it\n"
+             "livery termwall on | auto        livery colors termwall again (finds its folder)\n"
+             "livery termwall off              livery leaves termwall's colors alone\n"
+             "livery termwall FOLDER           termwall lives there\n"
+             "livery termwall look PACK|all ... | style KEY VALUE   its look and settings")
     if not args:
         tw = termwall_dir()
-        print(f"termwall: {tw}" + ("" if (tw / "index.html").exists() else "  (not found)"))
+        print(f"termwall: {tw}" + ("" if (tw / "index.html").exists() else "  (not found)")
+              + ("" if termwall_linked() else "  (off: livery doesn't color it; livery termwall on)"))
+        return
+    if args[0] in ("help", "-h", "--help", "/?"):
+        print(usage)
         return
     if args == ["--suggest"]:  # install.ps1: where a fresh termwall should go
         try:
@@ -798,17 +807,19 @@ def cmd_termwall(args: list[str]) -> None:
         print(f"termwall: off. livery no longer colors it; its own settings decide ({tw / 'termwall.toml'})."
               "  livery termwall auto turns it back on")
         return
-    if args[0] == "auto":
+    if args[0] in ("auto", "on"):
         data.pop("termwall", None)
     else:
         folder = Path(" ".join(args).strip().strip('"'))
+        if len(args) == 1 and not any(c in args[0] for c in "\\/:.~"):  # a word, not a path
+            sys.exit(f"unknown: {args[0]}\n{usage}")
         if folder.is_file():
             folder = folder.parent
         if not (folder / "index.html").exists():
             sys.exit(f"error: no termwall in {folder} (index.html missing) — github.com/PantoYT/termwall")
         data["termwall"] = folder.as_posix()
     save_json(PACKS, validate(data))
-    print(f"termwall: {data.get('termwall', 'found automatically')}")
+    print(f"termwall: {data.get('termwall') or 'found automatically'} ({termwall_dir()}); livery colors it on every switch")
     if side and args[0] != "none":  # install.ps1: termwall on the biggest other monitor, unless one has a default
         from .screens import displays, screen_map
         smap = screen_map(data, displays())

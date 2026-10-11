@@ -820,6 +820,10 @@ def cmd_termwall(args: list[str]) -> None:
         data["termwall"] = folder.as_posix()
     save_json(PACKS, validate(data))
     print(f"termwall: {data.get('termwall') or 'found automatically'} ({termwall_dir()}); livery colors it on every switch")
+    own = termwall_settings()
+    if own.get("theme", "auto") != "auto" or own.get("colors"):
+        print(f"note: termwall.toml has {'colors' if own.get('colors') else 'theme = ' + repr(own['theme'])}, and that wins"
+              " over livery's colors. To let livery color it: livery termwall style theme auto")
     if side and args[0] != "none":  # install.ps1: termwall on the biggest other monitor, unless one has a default
         from .screens import displays, screen_map
         smap = screen_map(data, displays())

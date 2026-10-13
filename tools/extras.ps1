@@ -1,4 +1,5 @@
-# livery extras: termwall, Vencord, Spicetify, ffmpeg - each through its own official installer.
+# livery extras: termwall, Vencord, Spicetify, ffmpeg - each through its own official installer -
+# and the experimental folder-icons (a git clone plus Pillow, Node.js and git through winget).
 # install.ps1 dot-sources this file for its functions; the .exe installer runs it with switches:
 #
 #     powershell -ExecutionPolicy Bypass -File tools\extras.ps1 -DoTermwall -DoVencord -Python <python.exe>
@@ -11,6 +12,7 @@ param(
     [switch]$DoVencord,
     [switch]$DoSpicetify,
     [switch]$DoFfmpeg,
+    [switch]$DoFolderIcons,    # experimental
     [string]$Python = ''       # the Python that runs livery (default: livery.cmd's choice)
 )
 
@@ -80,6 +82,71 @@ function Install-Termwall {
     return $true
 }
 
+function Find-PipPython {
+    # a regular Python with pip (livery's bundled embeddable one has none); same order as folder-icons.cmd
+    foreach ($c in 'py', 'python', 'python3') {
+        if (Get-Command $c -ErrorAction SilentlyContinue) {
+            $pre = if ($c -eq 'py') { @('-3') } else { @() }
+            try {
+                & $c @pre -c "import sys, pip; sys.exit(0 if sys.version_info >= (3, 10) else 1)" 2>$null
+                if ($LASTEXITCODE -eq 0) { return , (@($c) + $pre) }
+            } catch { }
+        }
+    }
+    return $null
+}
+
+function Install-WingetTool([string]$command, [string]$id) {
+    if (Get-Command $command -ErrorAction SilentlyContinue) { return }
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) { throw "needs $command, and there is no winget to install it" }
+    Say "folder-icons: installing $command with winget ($id)..."
+    winget install --id $id -e --silent --accept-package-agreements --accept-source-agreements
+    Refresh-Path
+    if (-not (Get-Command $command -ErrorAction SilentlyContinue)) { throw "$command still not found after winget" }
+}
+
+function Install-FolderIcons {
+    # EXPERIMENTAL. folder-icons (github.com/PantoYT/folder-icons) gives project folders VS Code
+    # icon-theme icons; livery's folder_icons plugin recolors them per pack. It needs a regular
+    # Python with Pillow, Node.js (renders the SVGs) and git (fetches the icon sets).
+    $dest = if ($env:FOLDER_ICONS_HOME) { $env:FOLDER_ICONS_HOME } else { Join-Path $env:LOCALAPPDATA 'Programs\folder-icons' }
+    Install-WingetTool 'git' 'Git.Git'
+    Install-WingetTool 'node' 'OpenJS.NodeJS.LTS'
+    $py = Find-PipPython
+    if (-not $py) {
+        Install-WingetTool 'py' 'Python.Python.3.13'
+        $py = Find-PipPython
+        if (-not $py) { throw 'no Python with pip found' }
+    }
+    $exe, $pre = $py[0], @($py | Select-Object -Skip 1)
+    if (Test-Path (Join-Path $dest '.git')) {
+        Say "folder-icons: updating $dest"
+        git -C $dest pull --ff-only -q
+    } elseif (Test-Path (Join-Path $dest 'folder_icons.py')) {
+        Say "folder-icons: using the copy in $dest"
+    } else {
+        Say "folder-icons: cloning into $dest"
+        git clone -q https://github.com/PantoYT/folder-icons $dest
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'git failed' }
+    Say 'folder-icons: Pillow, the SVG renderer and the icon sets...'
+    & $exe @pre -m pip install --user --quiet --disable-pip-version-check pillow
+    if ($LASTEXITCODE -ne 0) { throw 'pip could not install Pillow' }
+    Push-Location $dest
+    try {
+        npm install --silent --no-fund --no-audit
+        if ($LASTEXITCODE -ne 0) { throw 'npm install failed' }
+        & $exe @pre folder_icons.py fetch
+        if ($LASTEXITCODE -ne 0) { throw 'fetching the icon sets failed' }
+        $out = & $exe @pre folder_icons.py selftest
+        if ($LASTEXITCODE -ne 0) { throw "folder-icons selftest failed: $out" }
+        Say "folder-icons: $out"
+    } finally { Pop-Location }
+    Add-UserPath $dest
+    Say 'folder-icons: installed. Next, once: `folder-icons apply <your projects folder>`, then `livery apps on folder_icons`'
+    return $true
+}
+
 function Install-Vencord {
     $exe = Join-Path $env:TEMP 'VencordInstallerCli.exe'
     Say 'Vencord: downloading the official installer (github.com/Vencord/Installer)...'
@@ -129,5 +196,9 @@ if ($MyInvocation.InvocationName -ne '.') {
     }
     if ($DoSpicetify) {
         try { if ((Install-Spicetify) -and $setUp) { Invoke-Livery $Python @('apps', 'on', 'spotify') } } catch { Warn "Spicetify: $_" }
+    }
+    if ($DoFolderIcons) {
+        # no `apps on` here: the plugin needs `folder-icons apply <root>` first, which only you can answer
+        try { [void](Install-FolderIcons) } catch { Warn "folder-icons: $_" }
     }
 }

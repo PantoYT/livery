@@ -14,12 +14,15 @@
 #     -Termwall   termwall, the live system-stats wallpaper (github.com/PantoYT/termwall)
 #     -Vencord    Vencord, so Discord can follow the palette (vencord.dev)
 #     -Spicetify  Spicetify, so Spotify can follow the palette (spicetify.app)
+#     -FolderIcons  folder-icons, Explorer folder icons in the pack's colors - experimental
+#                   (github.com/PantoYT/folder-icons; brings Pillow, Node.js and git)
 
 param(
     [switch]$Ffmpeg,          # also install ffmpeg (videos, baking scenes)
     [switch]$Termwall,        # install termwall without asking
     [switch]$Vencord,         # install Vencord without asking
     [switch]$Spicetify,       # install Spicetify without asking
+    [switch]$FolderIcons,     # install folder-icons (experimental) without asking
     [switch]$Yes,             # answer yes to every extra
     [switch]$NoAutostart,     # don't start the listener at logon
     [switch]$Uninstall,       # undo everything this script did
@@ -179,6 +182,10 @@ if (Ask 'Vencord - Discord in the pack''s colors? (modifies your Discord install
 }
 if (Ask 'Spicetify - Spotify in the pack''s colors? (modifies your Spotify install)' $Spicetify) {
     try { if ((Install-Spicetify) -and $setUpBefore) { & $py $lv apps on spotify } } catch { Warn "Spicetify: $_" }
+}
+# experimental: -Yes does not pick it, only -FolderIcons or a typed y
+if ($FolderIcons -or (-not $Yes -and (Ask 'folder-icons (experimental) - Explorer folder icons in the pack''s colors? (also gets Node.js and git)' $false))) {
+    try { [void](Install-FolderIcons) } catch { Warn "folder-icons: $_" }
 }
 
 # --- settings: the questions on a first install; an update keeps them unless you want them again

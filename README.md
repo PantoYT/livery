@@ -11,6 +11,7 @@ whatever follows the palette:
 | RGB in the case | [OpenRGB](https://openrgb.org/): RAM, motherboard, fans, cooler |
 | LED strip | [WLED](https://kno.wled.ge/) |
 | a stats wallpaper | [termwall](https://github.com/PantoYT/termwall) on a second monitor |
+| folder icons (experimental) | [folder-icons](https://github.com/PantoYT/folder-icons): Explorer folder icons recolored to the pack |
 | anything else | a plugin: one `.py` file that gets the palette ([Plugins](#plugins)) |
 
 Every part is optional: livery with nothing but Windows and a few pictures already works.
@@ -34,7 +35,7 @@ it. Windows SmartScreen may warn about an unsigned file: **More info → Run any
   logon.
 - Optional in the wizard: **termwall**, **Vencord** (lets livery color Discord),
   **Spicetify** (Spotify) and **ffmpeg** (video wallpapers), each through its own official
-  installer.
+  installer, and the experimental **folder-icons** ([Folder icons](#folder-icons-experimental)).
 - At the end it asks a few questions in a console window (`livery setup`): which monitor
   shows the packs, which wallpaper app you have, which hotkeys, and a picture for your first
   pack.
@@ -47,7 +48,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 It gets Python if you don't have it, installs `textual`, and asks the same questions, plus
 `[y/N]` for each extra (`-Termwall`, `-Vencord`, `-Spicetify`, `-Ffmpeg`, `-Yes` answer for
-you).
+you). `-FolderIcons` is the experimental one; `-Yes` leaves it out.
 
 **Which wallpaper app**: none at all for plain pictures; [Lively](https://github.com/rocksdanister/lively)
 (free) for videos and web pages; or [Wallpaper Engine](https://store.steampowered.com/app/431960/),
@@ -247,6 +248,28 @@ keeps its default look; only colors move.
   in every profile's Preferences) to the accent while Chrome is closed; a switch while it runs
   is written the moment it closes. Shown at Chrome's next start. `off` restores your theme.
 
+### Folder icons (experimental)
+
+[folder-icons](https://github.com/PantoYT/folder-icons) gives project folders icons from VS Code
+icon themes. livery's `folder_icons` plugin repaints those icons in each pack's colors on every
+switch, in the background, so the switch never waits for it:
+
+- **Outlines** take the pack's text color.
+- **Motifs** move toward the accent, as far as `livery apps intensity N folder_icons` says (0 to 100).
+- **Speed:** the first switch to a pack renders its icons (a few seconds), and later switches
+  reuse them. Explorer windows that are already open may need F5.
+
+1. Get folder-icons: tick it in the installer, or run `install.ps1 -FolderIcons`. It clones it
+   to `%LOCALAPPDATA%\Programsolder-icons` and gets Pillow, Node.js and git if they are
+   missing (livery's own Python has no pip).
+2. Tell it which folders to decorate, once: `folder-icons apply D:\Projects` (add `--deep 3`
+   for `docs`, `src` and other subfolders).
+3. Run `livery apps on folder_icons`.
+
+`off` switches folder-icons back to the icon set you had before. `folder-icons undo D:\Projects`
+removes the icons altogether. A copy somewhere else is found through
+`"folder_icons": {"path": "...", "python": "..."}` in `packs.json` or `FOLDER_ICONS_HOME`.
+
 ## LEDs
 
 `leds = ["openrgb", "wled"]` in `settings.toml`, any subset, plus LED plugins by name. They
@@ -323,6 +346,7 @@ Outside its own folders it changes only what you turn on, and `off` / uninstall 
 | Wallpaper Engine | a project `livery` in WE's `projects/myprojects` |
 | Lively | `livery-*` folders in Lively's library |
 | termwall | its `theme.json` |
+| folder icons | folder-icons' own `desktop.ini` files (its `undo` removes them); livery only switches its icon set |
 | autostart | a Task Scheduler task "livery listener" (runs as you, at logon) |
 
 ## Roadmap

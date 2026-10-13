@@ -29,6 +29,7 @@ The installer installs Python if missing, then asks:
 | Color your RGB with OpenRGB? | `y` only if you use OpenRGB (see section 4) |
 | A picture for your first pack | path to an image (right-click → Copy as path) |
 | termwall / Vencord / Spicetify `[y/N]` | `y` for whatever you want to try (Enter = skip) |
+| folder-icons (experimental) `[y/N]` | `y` only if you want to try section 3b (it also installs Node.js and git) |
 
 ## 2. Basics (priority)
 
@@ -55,6 +56,21 @@ Requirements:
 Board: tab **3 apps**, Enter toggles an app. Discord updates
 immediately; Spotify restarts once, then updates live. Disabling restores the app's
 default colors.
+
+## 3b. Folder icons (experimental, optional)
+
+Needs the folder-icons extra from the installer (or `install.ps1 -FolderIcons`).
+
+1. In a **new** terminal: `folder-icons apply C:\path	oolder\with\projects`
+   (any folder whose subfolders are projects; `folder-icons preview <folder>` first shows
+   what it would do without changing anything).
+2. `livery apps on folder_icons`, then switch packs a few times.
+
+Check:
+- the folders get icons, and after a pack switch (F5 in Explorer) they take the pack's colors;
+- the first switch to a pack takes a few seconds, a second switch to the same pack is instant;
+- `livery apps off folder_icons` puts the previous icons back;
+- `folder-icons undo <folder>` removes every icon.
 
 ## 4. RGB via OpenRGB
 

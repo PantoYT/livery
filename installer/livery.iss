@@ -39,6 +39,7 @@ Name: "termwall"; Description: "termwall - a live system-stats wallpaper for a s
 Name: "vencord"; Description: "Vencord - lets livery color Discord (modifies your Discord install)"; Flags: unchecked
 Name: "spicetify"; Description: "Spicetify - lets livery color Spotify (modifies your Spotify install)"; Flags: unchecked
 Name: "ffmpeg"; Description: "ffmpeg - video wallpapers and baking Wallpaper Engine scenes"; Flags: unchecked
+Name: "foldericons"; Description: "folder-icons (experimental) - Explorer folder icons in the pack's colors (also installs Node.js and git)"; Flags: unchecked
 
 [Messages]
 FinishedLabel=Setup has finished installing [name] on your computer.%n%nThe livery command works in terminals opened from now on: close every open terminal window (all of Windows Terminal, not just a tab) and open a new one.
@@ -54,6 +55,8 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Fil
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\tools\extras.ps1"" -DoVencord -Python ""{app}\python\python.exe"""; Flags: waituntilterminated; Tasks: vencord; StatusMsg: "Installing Vencord..."
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\tools\extras.ps1"" -DoSpicetify -Python ""{app}\python\python.exe"""; Flags: waituntilterminated; Tasks: spicetify; StatusMsg: "Installing Spicetify..."
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\tools\extras.ps1"" -DoFfmpeg -Python ""{app}\python\python.exe"""; Flags: runhidden waituntilterminated; Tasks: ffmpeg; StatusMsg: "Installing ffmpeg..."
+; a visible console: winget and git report progress there, and it says what to run next
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""& '{app}\tools\extras.ps1' -DoFolderIcons -Python '{app}\python\python.exe'; Read-Host 'Press Enter to close'"""; Flags: waituntilterminated; Tasks: foldericons; StatusMsg: "Installing folder-icons..."
 ; the first-run questions in a console window (monitors, engine, hotkeys, a first pack)
 Filename: "{cmd}"; Parameters: "/k ""{app}\livery.cmd"" setup"; Description: "Answer livery's setup questions now (monitors, wallpaper app, hotkeys)"; Flags: postinstall nowait skipifsilent
 Filename: "{app}\python\pythonw.exe"; Parameters: """{app}\livery.py"" listen"; Flags: runhidden nowait; Tasks: autostart; Check: LiverySetUp

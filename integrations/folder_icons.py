@@ -57,10 +57,25 @@ def tool_dir(data: dict) -> Path | None:
     return None
 
 
+_resolved: dict[str, str] = {}
+
+
 def _python(data: dict) -> str:
-    """The interpreter that has Pillow: packs.json "python", else the py launcher, else python
-    (the same order as folder-icons.cmd, so it is the one the installer gave Pillow to)."""
-    return _cfg(data).get("python") or ("py" if shutil.which("py") else "python")
+    """The interpreter that has Pillow: packs.json "python", else the py launcher's Python, else
+    python (the same order as folder-icons.cmd, so it is the one the installer gave Pillow to).
+    The launcher is resolved to its python.exe once: terminating py.exe would leave the real
+    interpreter running, and an older switch would keep working after a newer one started."""
+    if _cfg(data).get("python"):
+        return _cfg(data)["python"]
+    name = "py" if shutil.which("py") else "python"
+    if name not in _resolved:
+        try:
+            r = subprocess.run([name, *(["-3"] if name == "py" else []), "-c", "import sys; print(sys.executable)"],
+                               capture_output=True, text=True, timeout=30, creationflags=CREATE_NO_WINDOW)
+            _resolved[name] = r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else name
+        except (OSError, subprocess.SubprocessError):
+            _resolved[name] = name
+    return _resolved[name]
 
 
 def _tool_state(tool: Path) -> dict:

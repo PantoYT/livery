@@ -110,10 +110,10 @@ def apply(theme: dict, data: dict) -> str:
     if _running and _running.poll() is None:
         _running.terminate()  # a newer pack wins; its icons are what Explorer should end up with
     STATE.mkdir(parents=True, exist_ok=True)
-    log = open(LOG, "w", encoding="utf-8")
-    _running = subprocess.Popen(
-        _cmd(data, tool, "palette", "--palette", json.dumps(theme), "--strength", f"{strength:.2f}"),
-        cwd=tool, stdout=log, stderr=subprocess.STDOUT, creationflags=CREATE_NO_WINDOW)
+    with open(LOG, "w", encoding="utf-8") as log:  # the child keeps its own handle; the listener must not
+        _running = subprocess.Popen(                 # collect one open file per switch for weeks
+            _cmd(data, tool, "palette", "--palette", json.dumps(theme), "--strength", f"{strength:.2f}"),
+            cwd=tool, stdout=log, stderr=subprocess.STDOUT, creationflags=CREATE_NO_WINDOW)
     return f"folder icons switching in the background (strength {strength:.2f}, log {LOG.name})"
 
 

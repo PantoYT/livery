@@ -70,7 +70,8 @@ def spicetify(*args: str) -> tuple[bool, str]:
     exe = spicetify_exe()
     if exe is None:
         return False, "spicetify not found"
-    r = subprocess.run([str(exe), *args], capture_output=True, text=True, timeout=180)
+    r = subprocess.run([str(exe), *args], capture_output=True, text=True, timeout=180,
+                       creationflags=0x08000000 if os.name == "nt" else 0)  # CREATE_NO_WINDOW
     return r.returncode == 0, (r.stdout + r.stderr).strip()
 
 

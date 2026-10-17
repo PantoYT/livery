@@ -454,7 +454,7 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
     glass = open_glass(scr["n"])
     if glass is None:  # no glass: the Windows wallpaper underneath hides WE's loading instead
         note = cover(pack, entry, scr["n"])
-        subprocess.run(cmd, check=False, timeout=30)
+        subprocess.run(cmd, check=False, timeout=30, creationflags=CREATE_NO_WINDOW)
         keep_muted()
         return f"WE reload ({note})"
     forget_shown(screen)  # an old "shown" of the same pack would lift the glass before WE reloads
@@ -467,7 +467,7 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
                                                         STATE / f"solid-{pack['theme']['bg'].lstrip('#')}.bmp")), scr["n"])
         except Exception:
             pass
-    subprocess.run(cmd, check=False, timeout=30)
+    subprocess.run(cmd, check=False, timeout=30, creationflags=CREATE_NO_WINDOW)
     keep_muted()
     waited = settle(screen, kind, glass)
     try:
@@ -486,7 +486,8 @@ def set_mute(data: dict, on: bool) -> str:
     used = {engine_of(data)} | {p.get("engine") for p in data.get("packs", {}).values() if p.get("engine")}
     exe = we_exe()  # only engines livery uses: a -control call would start one that isn't running
     if "we" in used and exe.exists():
-        subprocess.run([str(exe), "-control", "mute" if on else "unmute"], check=False, timeout=30)
+        subprocess.run([str(exe), "-control", "mute" if on else "unmute"], check=False, timeout=30,
+                       creationflags=CREATE_NO_WINDOW)
         notes.append("WE " + ("muted" if on else "unmuted"))
     lv = lively_exe(data) if "lively" in used else None
     if lv is not None:

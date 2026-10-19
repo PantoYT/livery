@@ -13,6 +13,9 @@ from .config import *  # noqa: F401,F403
 from .page import *  # noqa: F401,F403
 
 
+LED_BUILTIN = ("openrgb", "wled")
+
+
 def apply_leds(data: dict, pack: dict) -> str:
     """LED plugins from packs.json ("leds": ["openrgb", "wled", ...]). Each plugin shows the
     palette role from "led_roles" (default: accent), e.g. {"wled": "secondary"}. OpenRGB
@@ -59,19 +62,34 @@ def apply_leds(data: dict, pack: dict) -> str:
         return ", ".join(pool.map(one, names))
 
 def leds_off(data: dict) -> str:
-    """LEDs that outlive the PC go dark at shutdown/logoff/sleep. Only WLED: it has its own
-    power, while the motherboard, RAM and keyboard lose theirs with the PC anyway."""
-    if "wled" not in data.get("leds", []):
-        return "nothing to turn off"
-    host = (data.get("wled") or {}).get("host")
-    if not host:
-        return "wled: no host"
-    try:
-        import wled
-        wled.turn_off(host)
-        return "wled off"
-    except Exception as e:
-        return f"wled off error: {e}"
+    """LEDs that outlive the PC go dark at shutdown/logoff/sleep: WLED (it has its own power,
+    while the motherboard, RAM and keyboard lose theirs with the PC anyway) and any LED plugin
+    with an off(data) function, e.g. one that drives a WLED strip its own way."""
+    out = []
+    names = data.get("leds", [])
+    if "wled" in names:
+        host = (data.get("wled") or {}).get("host")
+        if not host:
+            out.append("wled: no host")
+        else:
+            try:
+                import wled
+                wled.turn_off(host)
+                out.append("wled off")
+            except Exception as e:
+                out.append(f"wled off error: {e}")
+    for name in names:
+        if name in LED_BUILTIN:
+            continue
+        try:
+            from .apps import load_plugin
+            mod = load_plugin(name)
+            if hasattr(mod, "off"):
+                mod.off(data)
+                out.append(f"{name} off")
+        except Exception as e:
+            out.append(f"{name} off error: {e}")
+    return ", ".join(out) or "nothing to turn off"
 
 def distro_colors(folder: Path | None = None) -> dict[str, list[str]]:
     """{distro id: [accent, secondary]} from termwall's logos.js (window.DISTRO_COLORS = {...})."""

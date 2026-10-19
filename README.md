@@ -306,7 +306,13 @@ def payload(theme, data): ...    # optional: extra colors at /palette under the 
 
 # an LED device: put its name into "leds"
 def led(color, data): ...        # color = "#rrggbb", already pushed to LED saturation
+def off(data): ...               # optional: lights out on shutdown, logoff and sleep
+def ping(data): ...              # optional: every ~20 s, keep a WiFi device's link warm
 ```
+
+An LED plugin with `off` and `ping` can take over a device that has its own power supply,
+the way the built-in `wled` does, e.g. a plugin that animates a WLED strip into each new
+color: list the plugin in `leds` instead of `wled`.
 
 Plugins can import livery's helpers (`from liverylib.apps import mix, darken, write_in_place,
 merge_block, intensity`). A plugin that fails never blocks a switch.

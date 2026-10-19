@@ -311,6 +311,12 @@ def listen() -> None:
                 host = (d.get("wled") or {}).get("host")
                 if "wled" in d.get("leds", []) and host:
                     wled.ping(host)
+                for name in d.get("leds", []):  # LED plugins with their own keep-alive
+                    if name not in ("openrgb", "wled"):
+                        from .apps import load_plugin
+                        mod = load_plugin(name)
+                        if hasattr(mod, "ping"):
+                            mod.ping(d)
             except Exception:
                 pass
 

@@ -89,6 +89,7 @@ def setup(args: list[str]) -> None:
           " we = Wallpaper Engine")
     engine = ask("Engine", default).lower()
     if engine not in ENGINES:
+        print(f"  {engine!r} isn't one of {', '.join(ENGINES)}: using {default}")
         engine = default
     data.pop("host", None)
     data["engine"] = engine
@@ -117,7 +118,9 @@ def setup(args: list[str]) -> None:
     now = "fkeys" if (data.get("hotkeys") or [""])[0] == "F13" else "ctrl-alt"
     print("\nHotkeys: ctrl-alt = Ctrl+Alt+1…9 (any keyboard) · fkeys = F13–F24 (macro keys) · ctrl-alt-numpad")
     preset_name = ask("Hotkey preset", now)
-    if preset_name in PRESETS:
+    if preset_name not in PRESETS:
+        print(f"  {preset_name!r} isn't a preset ({', '.join(PRESETS)}): hotkeys stay as they are")
+    else:
         n = max(len(data.get("hotkeys") or []), DEFAULT_SLOTS)
         data["hotkeys"] = preset(preset_name, min(n, len(PRESETS[preset_name])))
         for p in data["packs"].values():  # keys from another preset would not validate

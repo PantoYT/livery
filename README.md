@@ -22,8 +22,11 @@ Every part is optional: livery with nothing but Windows and a few pictures alrea
 |---|---|
 | ![the board: monitors](docs/screens.png) | ![the board: apps](docs/apps.png) |
 
-> **Early (v0.3).** Used daily on one Windows 11 PC and tested on two more. Windows 10/11
-> only for now; see [Roadmap](#roadmap).
+> **Experimental, early work in progress (v0.4).** Used daily on one Windows 11 PC and
+> tested on two more. Windows 10/11 only, and that is not likely to change (see
+> [Roadmap](#roadmap)). The app integrations patch other programs (Vencord's CSS, Spicetify,
+> Vivaldi's `window.html`, Chrome's preferences), so an update of one of them can break its
+> colors until livery catches up; everything else keeps working.
 
 ## Install
 
@@ -210,14 +213,15 @@ python palette.py IMAGE --compare bg=#171717 accent=#b5f4e7   # proposal + diff 
 wallpaper for a second monitor; livery writes the palette into its `theme.json` on every
 switch and it recolors within a second.
 
-**The easy way:** answer `y` to termwall in `install.ps1` (or run it with `-Termwall`): it
-downloads termwall, starts its stats server at logon and makes it the default of your
-second monitor. By hand: download it, `pip install psutil`, start `termwall-api.vbs` at
-logon, then `livery termwall C:/path/to/termwall` and `livery screens default SCREEN termwall`
-(or tab 2 in the board, `d` on the monitor).
+**The easy way:** tick termwall in the installer, or answer `y` in `install.ps1` (`-Termwall`):
+it installs termwall with its own installer (winget, else its latest GitHub release), which
+starts the stats server at logon; livery then makes it the default of your second monitor.
+By hand: install termwall, then `livery termwall on` (finds it) or `livery termwall
+C:/path/to/termwall`, and `livery screens default SCREEN termwall` (or tab 2 in the board,
+`d` on the monitor).
 
-**Its look per pack:** termwall has three layouts (fetch, board, minimal) and four bar
-styles. `livery termwall look PACK layout=minimal bars=dots` gives a pack its
+**Its look per pack:** termwall has seven layouts (fetch, board, minimal, htop, portrait,
+phone, logo), several clocks, bar styles and effects. `livery termwall look PACK layout=minimal bars=dots` gives a pack its
 own; `livery termwall look all rotate=30` sets the rest (here: a different layout every
 30 minutes). In the board: `w` on a pack, or the settings tab.
 
@@ -260,7 +264,7 @@ switch, in the background, so the switch never waits for it:
   reuse them. Explorer windows that are already open may need F5.
 
 1. Get folder-icons: tick it in the installer, or run `install.ps1 -FolderIcons`. It clones it
-   to `%LOCALAPPDATA%\Programsolder-icons` and gets Pillow, Node.js and git if they are
+   to `%LOCALAPPDATA%\Programs\folder-icons` and gets Pillow, Node.js and git if they are
    missing (livery's own Python has no pip).
 2. Tell it which folders to decorate, once: `folder-icons apply D:\Projects` (add `--deep 3`
    for `docs`, `src` and other subfolders).
@@ -329,13 +333,12 @@ it can't learn the token; the wallpaper reloads itself when the token changes.
 - **Port 9003 taken** (Xdebug uses it by default): the wallpaper page then talks to the
   other program and image packs show for a moment, then vanish. `livery setup` and the
   board's `L` pick a free port; `livery port` tells you who holds it.
-
 - Wallpaper Engine keeps its own **copy** of a project added with "Open from file"; livery
   writes its project straight into WE's `projects/myprojects`.
 - WE's `-control getWallpaper` prints nothing (GUI app), so livery reads WE's `config.json`.
-- Some Windows Home installs carry a broken EFS flag on `AppData`: creating or renaming files
-  there fails. livery falls back to writing in place; if saving still fails, set `LIVERY_HOME`
-  to a folder outside `AppData`.
+- If saving into `AppData` fails (seen on one PC where creating or renaming files there was
+  refused), livery falls back to writing in place; if that fails too, set `LIVERY_HOME` to a
+  folder outside `AppData`.
 
 ## What livery touches
 
@@ -360,8 +363,10 @@ Outside its own folders it changes only what you turn on, and `off` / uninstall 
 - winget: `winget install PantoYT.livery` (termwall is going through review now);
 - `livery image` still makes a pack for the main monitor only (other monitors: tab 2 /
   `livery place`);
-- **Linux**: integrate with what's there (Caelestia, pywal, wallust compute palettes from the
-  wallpaper already) instead of competing: packs, hotkeys and the lights/apps they don't cover.
+- **Linux: not planned.** livery's wallpapers live in Wallpaper Engine or Lively, and on Linux
+  neither runs web wallpapers (linux-wallpaperengine crashes on them, upstream issue #628), so
+  the core of livery has nothing to drive there. Linux desktops already have palette tools
+  (pywal, wallust, Caelestia); termwall itself runs on Linux.
 
 ## License
 

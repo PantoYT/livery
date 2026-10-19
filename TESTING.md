@@ -3,33 +3,30 @@
 **livery** switches the desktop theme with one key: the wallpaper plus matching colors for
 Discord, Spotify, the browser and RGB lighting. The palette is derived from the wallpaper.
 
-Version v0.1, tested on two PCs so far. Expect bugs. Note every point where you got stuck
-or had to guess.
+Version 0.4, experimental: used daily on one PC and tested on two more. Expect bugs. Note
+every point where you got stuck or had to guess.
 
 ## 1. Install (~5 min)
 
-1. Extract the ZIP.
-2. In the `livery` folder, type `powershell` in the address bar and press Enter.
-3. Run:
-
-```powershell
-   powershell -ExecutionPolicy Bypass -File install.ps1
-```
-
-   For video wallpapers, append ` -Ffmpeg`.
-
-The installer installs Python if missing, then asks:
+1. Download `livery-setup-0.4.0.exe` (from the release, or the file you were sent) and run it.
+   SmartScreen may warn about an unsigned file: **More info -> Run anyway**. No admin rights
+   are needed.
+2. Tick the extras you want to try (all off by default): termwall, Vencord (Discord),
+   Spicetify (Spotify), ffmpeg (video wallpapers), folder-icons (experimental, section 3b).
+3. At the end a console window asks a few questions (`livery setup`):
 
 | question | answer |
 |---|---|
-| Which one shows your wallpaper packs? | monitor number for wallpapers (Enter = largest) |
-| Engine | `we` if you have Wallpaper Engine (Enter if auto-detected) |
-| Hotkey preset | Enter (`ctrl-alt` = Ctrl+Alt+1, 2, 3…) |
-| termwall | Enter (skip) |
-| Color your RGB with OpenRGB? | `y` only if you use OpenRGB (see section 4) |
-| A picture for your first pack | path to an image (right-click → Copy as path) |
-| termwall / Vencord / Spicetify `[y/N]` | `y` for whatever you want to try (Enter = skip) |
-| folder-icons (experimental) `[y/N]` | `y` only if you want to try section 3b (it also installs Node.js and git) |
+| Which monitor shows your wallpaper packs? | its number (Enter = the largest) |
+| Engine | `we` if you have Wallpaper Engine (Enter if it was found) |
+| Hotkey preset | Enter (`ctrl-alt` = Ctrl+Alt+1, 2, 3...) |
+| termwall on a side monitor | `y` if you ticked termwall |
+| Color your RGB with OpenRGB? | `y` only if you use OpenRGB (section 4) |
+| A picture for your first pack | path to an image (right-click -> Copy as path) |
+
+From the source code instead (a ZIP or a clone): in its folder, in PowerShell,
+`powershell -ExecutionPolicy Bypass -File install.ps1` (it gets Python if missing and asks
+`[y/N]` for each extra; add ` -Ffmpeg` for video wallpapers).
 
 ## 2. Basics (priority)
 
@@ -61,7 +58,7 @@ default colors.
 
 Needs the folder-icons extra from the installer (or `install.ps1 -FolderIcons`).
 
-1. In a **new** terminal: `folder-icons apply C:\path	oolder\with\projects`
+1. In a **new** terminal: `folder-icons apply C:\path\to\folder\with\projects`
    (any folder whose subfolders are projects; `folder-icons preview <folder>` first shows
    what it would do without changing anything).
 2. `livery apps on folder_icons`, then switch packs a few times.
@@ -108,10 +105,13 @@ say). Check that each pack puts the right thing on each monitor after a switch.
 
 ## Uninstall
 
-In the `livery` folder, in PowerShell:
+The installer: Windows Settings -> Apps -> livery -> Uninstall. From source, in the `livery`
+folder in PowerShell:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall -RemoveSettings
 ```
 
-Restores app colors, removes autostart and the PATH entry. Python is not removed.
+Both restore the apps' colors and remove the logon task and the PATH entry. Your packs stay in
+`%APPDATA%\livery` unless you use `-RemoveSettings` (or delete that folder). The source install
+leaves Python in place.

@@ -839,10 +839,11 @@ def cmd_termwall(args: list[str]) -> None:
 
 
 def termwall_look(args: list[str]) -> None:
-    """livery termwall look PACK|all [layout=board] [bars=dots] [logo=match|arch|...] [rotate=20] | none
+    """livery termwall look PACK|all [layout=board] [bars=dots] [logo=match|arch|...] [logo_colors=own]
+    [theme=logo] [visualizer=bars|pulse|both] [rotate=20] | none
     — one pack's own termwall look, or the look of every pack without one (termwall.json)."""
     if not args:
-        sys.exit("usage: livery termwall look PACK|all key=value ... (layout, bars, logo; rotate for all) | none")
+        sys.exit("usage: livery termwall look PACK|all key=value ... (layout, bars, logo, logo_colors, theme, visualizer; rotate for all) | none")
     data = load_packs()
     target, rest = args[0], args[1:]
     wants: dict = {}
@@ -851,7 +852,7 @@ def termwall_look(args: list[str]) -> None:
         if a == "none":
             continue
         if not sep or (k not in TERMWALL_LOOKS and k != "logo" and not (k == "rotate" and target == "all")):
-            sys.exit(f"error: {a!r} — use layout=..., bars=..., logo=...{' or rotate=MIN' if target == 'all' else ''}")
+            sys.exit(f"error: {a!r} — use layout=..., bars=..., logo=..., logo_colors=..., theme=..., visualizer=...{' or rotate=MIN' if target == 'all' else ''}")
         if k == "logo":
             if not termwall_logo_ok(v):
                 sys.exit("error: logo is match (the distro nearest the wallpaper), auto, windows, tux, none or a distro id")
@@ -866,7 +867,7 @@ def termwall_look(args: list[str]) -> None:
             wants[k] = v
     if target == "all":  # termwall's own settings file, changed by termwall (it validates)
         logo = wants.pop("logo", None)
-        sets = [(k, "default") for k in ("layout", "bars", "rotate")] if "none" in rest else \
+        sets = [(k, "default") for k in (*TERMWALL_LOOKS, "rotate")] if "none" in rest else \
             [(k, str(v)) for k, v in wants.items()]
         if logo == "match" or "none" in rest:  # matching runs in livery on every switch, not in termwall
             sets.append(("logo", "default"))

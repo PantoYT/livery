@@ -469,7 +469,8 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
         return "WE: " + subprocess.list2cmdline(cmd)
     if not exe.exists():
         return f"{exe} not found — set LIVERY_WE_EXE, or use another engine (livery engine lively|windows)"
-    glass = open_glass(scr["n"])
+    poster = poster_path(path) if kind == "wallpaper" else None
+    glass = open_glass(scr["n"], poster if poster is not None and poster.exists() else None)
     if glass is None:  # no glass: the Windows wallpaper underneath hides WE's loading instead
         note = cover(pack, entry, scr["n"])
         subprocess.run(cmd, check=False, timeout=30, creationflags=CREATE_NO_WINDOW)
@@ -525,9 +526,10 @@ def keep_muted() -> None:
         pass
 
 
-def open_glass(display: int):
+def open_glass(display: int, poster=None):
     """A still of the monitor over the wallpaper layer while WE reloads (winwall.Glass), or
-    None: no WE window there, "glass": false in packs.json, or anything going wrong."""
+    None: no WE window there, "glass": false in packs.json, or anything going wrong. With the
+    new wallpaper's poster the still turns into it at once, and the live scene fades in later."""
     try:
         forced = os.environ.get("LIVERY_GLASS")  # "1"/"0" overrides packs.json for one run
         if forced == "0" or forced != "1" and load_packs().get("glass", True) is False:
@@ -537,7 +539,7 @@ def open_glass(display: int):
         rect = rect_of(display)
         if rect is None:
             return None
-        g = winwall.Glass(rect)
+        g = winwall.Glass(rect, poster)
         return g if g.open() else None
     except Exception:
         return None  # cosmetic — a switch never waits on it
@@ -572,11 +574,20 @@ def settle(screen: str, kind: str, glass=None) -> str:
             time.sleep(0.05)
         return "page didn't report — lifted after 6 s"
     if glass is not None:
-        seen = glass.wait_changed(timeout=3.0)
+        import winwall
+        try:
+            if winwall.covered(glass.rect):
+                return "covered by windows, no wait"
+        except Exception:
+            pass
+        # Behind a poster a longer wait doesn't show (it looks like the scene), and lifting
+        # early bared a scene WE hadn't drawn yet. Without one the old picture would hang on.
+        limit = 8.0 if getattr(glass, "has_poster", False) else 3.0
+        seen = glass.wait_changed(timeout=limit)
         if seen is not None:
             time.sleep(0.08)  # one more frame: the first changed one can be half drawn
-            return f"scene seen after {seen:.2f} s"
-        return "scene not seen in 3 s"
+            return f"scene seen after {seen:.2f} s" + (" (poster)" if limit > 3 else "")
+        return f"scene not seen in {limit:.0f} s"
     try:
         ms = int(load_packs().get("scene_settle_ms", 1200))
     except (OSError, ValueError):

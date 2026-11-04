@@ -8,7 +8,7 @@ every point where you got stuck or had to guess.
 
 ## 1. Install (~5 min)
 
-1. Download `livery-setup-0.4.0.exe` (from the release, or the file you were sent) and run it.
+1. Download `livery-setup-0.5.0.exe` (from the release, or the file you were sent) and run it.
    SmartScreen may warn about an unsigned file: **More info -> Run anyway**. No admin rights
    are needed.
 2. Tick the extras you want to try (all off by default): termwall, Vencord (Discord),

@@ -41,7 +41,10 @@ THEME_KEYS = ("bg", "accent", "secondary", "text", "dim", "faint")
 
 # termwall's looks (its termwall_api.py STYLE_CHOICES): a pack's "termwall" picks one
 TERMWALL_LOOKS = {"layout": ("fetch", "board", "minimal", "htop", "portrait", "phone", "logo"),
-                  "bars": ("blocks", "shade", "dots", "line")}
+                  "bars": ("blocks", "shade", "dots", "line"),
+                  "logo_colors": ("auto", "own", "palette"),  # own: the logo's own colors (a rainbow apple)
+                  "theme": ("auto", "logo"),                   # logo: the whole screen in the logo's colors
+                  "visualizer": ("off", "bars", "pulse", "both")}  # layout logo: the music, from WE
 
 
 def termwall_logo_ok(v) -> bool:
@@ -258,7 +261,8 @@ def validate(data: dict) -> dict:
                 not (k == "logo" and termwall_logo_ok(v)) and (k not in TERMWALL_LOOKS or v not in TERMWALL_LOOKS[k])
                 for k, v in tw.items())):
             raise ValueError(f'{name}: "termwall" is {{"layout": fetch|board|minimal|htop|portrait, '
-                             '"bars": blocks|shade|dots|line, "logo": match|auto|windows|tux|none|DISTRO}')
+                             '"bars": blocks|shade|dots|line, "logo": match|auto|windows|tux|none|DISTRO, '
+                             '"logo_colors": auto|own|palette, "theme": auto|logo, "visualizer": off|bars|pulse|both}')
         if p.get("led") is not None and not is_hex(p["led"]):
             raise ValueError(f'{name}: "led" must be a #rrggbb color')
         if p.get("key"):
@@ -420,7 +424,16 @@ def we_current(config_path: Path, user: str | None = None) -> dict[str, str]:
     return {mon: v["file"] for mon, v in sel.items() if v.get("file")}
 
 def same_path(a: str, b: str) -> bool:
-    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+    """Also through links: WE's projects folder often holds a junction to the real folder
+    (myprojects/termwall -> E:/.../termwall), and the same page under two names must not
+    count as a new wallpaper — that reloaded the monitor on every switch."""
+    norm = lambda p: os.path.normcase(os.path.normpath(p))
+    if norm(a) == norm(b):
+        return True
+    try:
+        return bool(a) and bool(b) and norm(os.path.realpath(a)) == norm(os.path.realpath(b))
+    except (OSError, ValueError):
+        return False
 
 def we_command(exe: Path, monitor: str, wallpaper: str) -> list[str]:
     return [str(exe), "-control", "openWallpaper", "-file", wallpaper,

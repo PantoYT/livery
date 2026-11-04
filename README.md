@@ -232,6 +232,17 @@ own background. A blue wallpaper gets Arch, an orange one Ubuntu, a green one Mi
 `logo=arch` (or any distro, `windows`, `tux`, `none`) picks one outright and keeps the pack's
 colors. In the board: `w` on a pack → Logo.
 
+**The logo's own colors and the music** (termwall 2.4+): `logo_colors=own` shows a logo in
+its own colors (`logo=apple` is the rainbow apple), `theme=logo` puts the whole screen in the
+logo's colors instead of the pack's palette, and `visualizer=bars|pulse|both` draws the music
+playing on the PC (Wallpaper Engine only): a spectrum over the clock in `fetch` and under the
+logo in `logo`, the logo beating with the bass in `logo`. For example
+`livery termwall look PACK layout=logo logo=apple logo_colors=own visualizer=both`. In the
+board: `w` on a pack; the settings tab has the visualizer for every pack and the number of
+bars. If the bars stay flat, termwall's status line says why (`no audio from WE`, `silence`):
+Wallpaper Engine listens to one output device (its settings → audio), which has to be the one
+the music plays on.
+
 ## Apps
 
 `livery apps on discord|spotify|vivaldi|firefox|chrome`; `off` puts the original back. Each app

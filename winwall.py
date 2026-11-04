@@ -174,6 +174,10 @@ def _gdi_protos() -> None:
                                    wintypes.DWORD]
     g.DeleteObject.argtypes = [HGDI]
     g.DeleteDC.argtypes = [HDC]
+    i = ctypes.c_int
+    g.GdiAlphaBlend.restype = wintypes.BOOL
+    g.GdiAlphaBlend.argtypes = [HDC, i, i, i, i, HDC, i, i, i, i, wintypes.DWORD]
+    u.InvalidateRect.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.BOOL]
     _protos_done.append(True)
 
 
@@ -209,6 +213,29 @@ def grab(rect: tuple[int, int, int, int]) -> tuple[int, int, bytes]:
 # layer (a child of the window that holds WE's wallpaper windows, placed above them), so
 # desktop icons and every app stay on top of it. WE reloads underneath; then the glass fades
 # out and the new wallpaper appears through it — a crossfade instead of a cut.
+
+def covered(rect: tuple[int, int, int, int]) -> bool:
+    """True when windows hide the wallpaper on that monitor at nine points spread over it (a
+    maximized app, say): then nobody sees a reload, and waiting to see the scene drawn would
+    only hold up the next switch. The glass is click-through, so hit-testing goes past it."""
+    _dpi_aware()
+    user32 = ctypes.windll.user32
+    user32.WindowFromPoint.restype = wintypes.HWND
+    user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    user32.GetAncestor.restype = wintypes.HWND
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    desktop = ("Progman", "WorkerW", "SHELLDLL_DefView", "SysListView32")
+    l, t, r, b = rect
+    for fx in (0.2, 0.5, 0.8):
+        for fy in (0.2, 0.5, 0.8):
+            hwnd = user32.WindowFromPoint(wintypes.POINT(int(l + (r - l) * fx), int(t + (b - t) * fy)))
+            root = user32.GetAncestor(hwnd, 2) if hwnd else None  # GA_ROOT
+            cls = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(root or hwnd, cls, 64)
+            if not hwnd or cls.value in desktop or cls.value.startswith(("WPEDesktop", "liveryGlass")):
+                return False
+    return True
+
 
 def wallpaper_host(rect: tuple[int, int, int, int]) -> int | None:
     """The window holding WE's wallpaper window on that monitor (a WorkerW), or None."""
@@ -247,13 +274,20 @@ def wallpaper_host(rect: tuple[int, int, int, int]) -> int | None:
 
 
 class Glass:
-    """glass = Glass(rect); glass.open() → True if it is up; ...reload...; glass.fade(350)."""
+    """glass = Glass(rect); glass.open() → True if it is up; ...reload...; glass.fade(350).
+
+    With a poster (a PNG of the new wallpaper, the monitor's size) the glass goes from the old
+    picture to the poster right away (POSTER_MS) and later fades into the live scene, so a WE
+    reload looks like an instant switch instead of the old wallpaper hanging on for seconds."""
 
     WM_APP_FADE = 0x8001
+    WM_APP_POSTER = 0x8002
+    POSTER_MS = 250
 
-    def __init__(self, rect: tuple[int, int, int, int]):
+    def __init__(self, rect: tuple[int, int, int, int], poster=None):
         import threading
         self.rect = rect
+        self.poster = poster
         self.hwnd = None
         self.ready = threading.Event()
         self.done = threading.Event()
@@ -265,8 +299,19 @@ class Glass:
             return False
         w, h, bgra = grab(self.rect)
         self.before = self._sig(bgra)
-        threading.Thread(target=self._run, args=(host, w, h, bgra), daemon=True).start()
-        return self.ready.wait(3) and self.hwnd is not None
+        art = None
+        if self.poster:
+            try:
+                pw, ph, pb = read_png(Path(self.poster))
+                art = pb if (pw, ph) == (w, h) else None  # another resolution: no poster, no stretching
+            except (OSError, ValueError):
+                art = None
+        self.has_poster = art is not None
+        threading.Thread(target=self._run, args=(host, w, h, bgra, art), daemon=True).start()
+        up = self.ready.wait(3) and self.hwnd is not None
+        if up and art is not None:
+            ctypes.windll.user32.PostMessageW(self.hwnd, self.WM_APP_POSTER, self.POSTER_MS, 0)
+        return up
 
     @staticmethod
     def _sig(bgra: bytes) -> bytes:
@@ -292,7 +337,7 @@ class Glass:
             ctypes.windll.user32.PostMessageW(self.hwnd, self.WM_APP_FADE, max(0, int(ms)), 0)
             self.done.wait(ms / 1000 + 3)
 
-    def _run(self, host: int, w: int, h: int, bgra: bytes) -> None:
+    def _run(self, host: int, w: int, h: int, bgra: bytes, art: bytes | None = None) -> None:
         import time
         _dpi_aware()
         user32, gdi32, kernel32 = ctypes.windll.user32, ctypes.windll.gdi32, ctypes.windll.kernel32
@@ -323,13 +368,30 @@ class Glass:
         ctypes.memmove(bits, bgra, len(bgra))
         old = gdi32.SelectObject(mdc, hbmp)
         fade = {"ms": 0, "t0": 0.0}
+        blend = {"k": 0.0, "ms": 1, "t0": 0.0}  # how far the poster has come in over the old picture
+        pdc = pbmp = pold = None
+        if art is not None:
+            pdc = gdi32.CreateCompatibleDC(None)
+            pbits = ctypes.c_void_p()
+            pbmp = gdi32.CreateDIBSection(pdc, info, 0, ctypes.byref(pbits), None, 0)
+            ctypes.memmove(pbits, art, len(art))
+            pold = gdi32.SelectObject(pdc, pbmp)
 
         def proc(hwnd, msg, wparam, lparam):
             if msg == 0x000F:  # WM_PAINT
                 ps = PAINTSTRUCT()
                 dc = user32.BeginPaint(hwnd, ctypes.byref(ps))
-                gdi32.BitBlt(dc, 0, 0, w, h, mdc, 0, 0, 0x00CC0020)
+                if pdc and blend["k"] >= 1:
+                    gdi32.BitBlt(dc, 0, 0, w, h, pdc, 0, 0, 0x00CC0020)
+                else:
+                    gdi32.BitBlt(dc, 0, 0, w, h, mdc, 0, 0, 0x00CC0020)
+                    if pdc and blend["k"] > 0:  # BLENDFUNCTION: AC_SRC_OVER, constant alpha
+                        gdi32.GdiAlphaBlend(dc, 0, 0, w, h, pdc, 0, 0, w, h, int(255 * blend["k"]) << 16)
                 user32.EndPaint(hwnd, ctypes.byref(ps))
+                return 0
+            if msg == self.WM_APP_POSTER:
+                blend["ms"], blend["t0"] = max(1, int(wparam)), time.monotonic()
+                user32.SetTimer(hwnd, 2, 15, None)
                 return 0
             if msg == 0x0014:  # WM_ERASEBKGND: the bitmap covers everything
                 return 1
@@ -339,6 +401,12 @@ class Glass:
                     user32.DestroyWindow(hwnd)
                 else:
                     user32.SetTimer(hwnd, 1, 15, None)
+                return 0
+            if msg == 0x0113 and wparam == 2:  # the poster coming in
+                blend["k"] = min(1.0, (time.monotonic() - blend["t0"]) * 1000 / blend["ms"])
+                if blend["k"] >= 1:
+                    user32.KillTimer(hwnd, 2)
+                user32.InvalidateRect(hwnd, None, False)
                 return 0
             if msg == 0x0113:  # WM_TIMER
                 k = (time.monotonic() - fade["t0"]) * 1000 / fade["ms"]
@@ -390,10 +458,70 @@ class Glass:
             gdi32.SelectObject(mdc, old)
             gdi32.DeleteObject(hbmp)
             gdi32.DeleteDC(mdc)
+            if pdc:
+                gdi32.SelectObject(pdc, pold)
+                gdi32.DeleteObject(pbmp)
+                gdi32.DeleteDC(pdc)
             user32.UnregisterClassW(cls_name, hinst)
         finally:
             self.hwnd = None
             self.done.set()
+
+
+def read_png(path: Path) -> tuple[int, int, bytes]:
+    """(w, h, BGRA) of an 8-bit RGB/RGBA PNG, standard library only. Any of PNG's five row
+    filters; filters 1-4 are slow in pure Python, but write_png (the posters) uses none."""
+    import zlib
+    data = Path(path).read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    pos, idat, w, h, bpp = 8, [], 0, 0, 3
+    while pos + 8 <= len(data):
+        n, tag = struct.unpack(">I4s", data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + n]
+        if tag == b"IHDR":
+            w, h, depth, ctype, _, _, interlace = struct.unpack(">IIBBBBB", body)
+            if depth != 8 or ctype not in (2, 6) or interlace:
+                raise ValueError("only 8-bit RGB/RGBA, not interlaced")
+            bpp = 3 if ctype == 2 else 4
+        elif tag == b"IDAT":
+            idat.append(body)
+        elif tag == b"IEND":
+            break
+        pos += 12 + n
+    if not w:
+        raise ValueError("no IHDR")
+    raw = zlib.decompress(b"".join(idat))
+    stride = w * bpp
+    if len(raw) != h * (stride + 1):
+        raise ValueError("truncated PNG")
+    px = bytearray(h * stride)
+    prev = bytearray(stride)
+    for y in range(h):
+        start = y * (stride + 1)
+        f, row = raw[start], bytearray(raw[start + 1:start + 1 + stride])
+        if f == 1:
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i - bpp]) & 255
+        elif f == 2:
+            row = bytearray((a + b) & 255 for a, b in zip(row, prev))
+        elif f == 3:
+            for i in range(stride):
+                row[i] = (row[i] + ((row[i - bpp] if i >= bpp else 0) + prev[i]) // 2) & 255
+        elif f == 4:
+            for i in range(stride):
+                a, b, c = (row[i - bpp] if i >= bpp else 0), prev[i], (prev[i - bpp] if i >= bpp else 0)
+                q = a + b - c
+                pa, pb, pc = abs(q - a), abs(q - b), abs(q - c)
+                row[i] = (row[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        elif f != 0:
+            raise ValueError(f"bad PNG row filter {f}")
+        px[y * stride:(y + 1) * stride] = row
+        prev = row
+    out = bytearray(w * h * 4)
+    out[0::4], out[1::4], out[2::4] = px[2::bpp], px[1::bpp], px[0::bpp]
+    out[3::4] = b"\xff" * (w * h)
+    return w, h, bytes(out)
 
 
 def write_png(path: Path, w: int, h: int, bgra: bytes) -> Path:

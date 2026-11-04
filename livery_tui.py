@@ -280,7 +280,7 @@ class PacksPane(Vertical):
         Binding("g", "app.pack_engine", "engine", show=False),
         Binding("b", "app.bake", "bake", show=False),
         Binding("o", "app.poster", "poster", show=False),
-        Binding("w", "app.termwall_look", "termwall look", show=False),
+        Binding("w", "app.termwall_look", "termwall"),
         Binding("x", "app.remove", "delete"),
     ]
 
@@ -369,7 +369,7 @@ ACTIONS = [
     ("bake", "Bake a WE scene into a loop / play it live again"),
     ("poster", "Re-grab a WE scene's poster frame"),
     ("remove", "Delete the pack for good"),
-    ("termwall_look", "termwall's look for this pack: layout, bars, logo (or the distro nearest the wallpaper)"),
+    ("termwall_look", "termwall's look for this pack: layout, bars, logo and its colors, visualizer"),
     ("screen_default", "What a monitor shows when a pack says nothing (e.g. termwall)"),
     ("screen_name", "Name a monitor"),
     ("screen_main", "Which monitor shows the packs"),
@@ -1519,15 +1519,19 @@ class LiveryApp(App):
                                 ("flicker", "flicker"), ("roll", "roll: a band rolling down"),
                                 ("chroma", "chroma: red/cyan fringes"), ("curve", "curve: rounded tube corners"),
                                 ("noise", "noise: film grain")]),
+        ("visualizer", "music (Wallpaper Engine)", [("off", "off"),
+                                ("bars", "bars: a spectrum over the clock (fetch) or under the logo (logo)"),
+                                ("pulse", "pulse: the logo beats with the bass (layout logo)"), ("both", "both")]),
+        ("sound_bars", "spectrum bars in fetch", [(n, n) for n in ("4", "8", "12", "16", "24", "32")]),
         ("reset", "reset every setting", None),
     ]
     SECTIONS = ("prompt", "logo", "info", "clock", "cpu", "cores", "gpu", "memory", "disks", "network",
-                "procs", "swatches", "music", "status")
+                "procs", "swatches", "music", "status", "sound")
 
     # termwall.toml lists every setting; only what differs from these is worth a row's space
     TERMWALL_DEFAULTS = {"layout": "fetch", "bars": "blocks", "rotate": 0, "clock": "24h", "seconds": True,
                          "date": "long", "hide": [], "prompt": "fastfetch --live", "private": False,
-                         "font": "cascadia", "scale": 1.0, "effects": []}
+                         "font": "cascadia", "scale": 1.0, "effects": [], "visualizer": "off", "sound_bars": 16}
 
     def termwall_settings_text(self, tw) -> str:
         cur = livery.termwall_settings(tw)
@@ -1573,7 +1577,14 @@ class LiveryApp(App):
                  ("logo", "Logo", [("match", "match the wallpaper: the nearest distro's logo and colors"),
                                    ("auto", "this system's"), ("windows", "Windows"), ("arch", "Arch"),
                                    ("ubuntu", "Ubuntu"), ("fedora", "Fedora"), ("debian", "Debian"),
-                                   ("nixos", "NixOS"), ("linuxmint", "Mint"), ("tux", "Tux"), ("none", "none")])]
+                                   ("nixos", "NixOS"), ("linuxmint", "Mint"), ("apple", "Apple"), ("tux", "Tux"),
+                                   ("none", "none")]),
+                 ("logo_colors", "Logo colors", [("own", "its own: fastfetch's (a rainbow apple)"),
+                                                 ("palette", "the pack's palette"), ("auto", "termwall decides")]),
+                 ("theme", "Rest of the screen", [("auto", "the pack's palette"), ("logo", "the logo's colors")]),
+                 ("visualizer", "Music (layout logo, Wallpaper Engine)", [
+                     ("off", "off"), ("bars", "a spectrum under the logo, in its colors"),
+                     ("pulse", "the logo beats with the bass"), ("both", "both")])]
         if rotate:
             steps.append(("rotate", "Change the layout by itself", [("0", "never"), ("10", "every 10 minutes"),
                                                                     ("30", "every 30 minutes"), ("60", "every hour")]))

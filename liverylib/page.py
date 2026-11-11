@@ -621,6 +621,13 @@ def serve_media(port: int = LIVERY_PORT, token: str | None = None):
         # same port beside a running one; exclusive use makes the second one fail instead
         allow_reuse_address = False
 
+        def handle_error(self, request, client_address):
+            # A page that goes away mid-answer (WE reloading it, a long poll cut off) is normal,
+            # not worth a traceback in listen.log.
+            if isinstance(sys.exc_info()[1], (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)):
+                return
+            super().handle_error(request, client_address)
+
         def server_bind(self):
             import socket
             if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):

@@ -295,6 +295,29 @@ def selftest() -> int:
             r = urllib.request.urlopen(base_url + "/image?v=x:1&t=tok")
             check(r.read() == b"\x89PNG fake" and r.headers["Content-Type"] == "image/png", "server returns the image with its type")
             check(r.headers["Access-Control-Allow-Origin"] == "*", "CORS for the file:// page")
+            import time as _t
+            from liverylib import page as _pg
+            t0 = _t.monotonic()
+            _pg.wait_change("main", "x:1", limit=0.2)
+            check(_t.monotonic() - t0 >= 0.18, "long poll holds while nothing changes")
+
+            def _later():
+                _t.sleep(0.1)
+                config.CURRENT.write_text(json.dumps({"pack": "y", "version": "y:2"}), encoding="utf-8")
+            threading.Thread(target=_later, daemon=True).start()
+            t0 = _t.monotonic()
+            _pg.wait_change("main", "x:1", limit=3)
+            check(_t.monotonic() - t0 < 1.0, "long poll answers as soon as the version changes")
+            _pg.wait_change("main", "y:2", pv="old-page", limit=3)  # must return at once
+            check(_t.monotonic() - t0 < 1.5, "a page of another version is not held")
+            config.CURRENT.write_text(json.dumps({"pack": "x", "image": str(img), "version": "x:1"}), encoding="utf-8")
+            st = json.loads(urllib.request.urlopen(base_url + "/state?t=tok&wait=other").read())
+            check(st["version"] == "x:1" and isinstance(st.get("preload"), list), "state with wait= and a preload list")
+            try:
+                urllib.request.urlopen(base_url + "/media?v=nopack:1&t=tok")
+                check(False, "an unknown version must be 404")
+            except urllib.error.HTTPError as e:
+                check(e.code == 404, "media for an unknown version → 404 (no paths from the URL)")
             vid = td / "v.mp4"
             vid.write_bytes(bytes(range(256)) * 4)
             write_current("v", {"video": str(vid)})

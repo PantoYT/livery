@@ -30,6 +30,21 @@ const SCREEN = "%SCREEN%";  // which screen this copy of the page sits on
 const PAGE_V = "%PAGEV%";   // this page's version; the listener serves the current one
 const T = "screen=" + encodeURIComponent(SCREEN) + "&t=" + encodeURIComponent(window.LIVERY_TOKEN || "");
 let shown = null, loading = null, failed = null;
+let seen = "";              // the version the listener last reported for this screen
+const cache = new Map();    // version → Image, decoded ahead for every image pack of this screen
+const mediaUrl = v => API + "/media?v=" + encodeURIComponent(v) + "&" + T;
+function warm(list){
+  // Decode every pack's picture once, in the background: a switch then only swaps layers
+  // instead of fetching a big PNG from the listener and decoding it first.
+  const keep = new Set((list || []).map(p => p.version));
+  for (const v of [...cache.keys()]) if (!keep.has(v)) cache.delete(v);
+  for (const v of keep) {
+    if (cache.has(v)) continue;
+    const img = new Image(); img.decoding = "async"; img.src = mediaUrl(v);
+    cache.set(v, img);
+    img.decode().catch(() => cache.delete(v));
+  }
+}
 function log(msg){ fetch(API + "/log?msg=" + encodeURIComponent(msg) + "&" + T).catch(() => {}); }
 function onForbidden(){  // listener restarted → new token → reload (at most once per 10 s)
   let last;
@@ -60,14 +75,17 @@ function drop(el){
 }
 async function poll(){
   try {
-    const r = await fetch(API + "/state?" + T, {cache: "no-store"});
+    // Long poll: the listener answers as soon as this screen's version changes (or after ~25 s)
+    const r = await fetch(API + "/state?" + T + "&wait=" + encodeURIComponent(seen) + "&pv=" + PAGE_V, {cache: "no-store"});
     if (r.status === 403) { onForbidden(); return; }
     const s = await r.json();
+    seen = s.version || "";
+    warm(s.preload);
     // livery rewrote this page (an update): WE/Lively keep the old one in memory — reload once
     if (s.page && s.page !== PAGE_V) { location.reload(); return; }
     if (!s.media || s.version === shown || s.version === loading || s.version === failed) return;
     loading = s.version;
-    const url = API + "/media?v=" + encodeURIComponent(s.version) + "&" + T, v = s.version;
+    const url = mediaUrl(s.version), v = s.version;
     const t = s.transition || {style: "fade", ms: 350};
     if (s.kind === "web") {
       // A web wallpaper (its own folder, served by the listener under /web/SCREEN/VERSION/)
@@ -92,8 +110,8 @@ async function poll(){
       document.body.appendChild(el);
       el.src = url;
     } else {
-      const img = new Image();
-      img.src = url;
+      let img = cache.get(v);  // usually decoded long ago by warm()
+      if (!img) { img = new Image(); img.src = url; }
       // decoded before it's shown: the crossfade starts at once instead of stalling on a big PNG
       img.decode().then(() => {
         const el = document.createElement("div");
@@ -104,9 +122,17 @@ async function poll(){
     }
   } catch (e) { /* listener not running — keep what is shown */ }
 }
-log("page up, h264=" + (document.createElement("video").canPlayType('video/mp4; codecs="avc1.640033"') || "no")
+async function loop(){
+  for (;;) {
+    const before = seen, t0 = Date.now();
+    await poll();
+    // nothing new and an instant answer: an older listener without long polling, or none at all
+    if (seen === before && Date.now() - t0 < 200) await new Promise(res => setTimeout(res, 250));
+  }
+}
+log("page up (push), h264=" + (document.createElement("video").canPlayType('video/mp4; codecs="avc1.640033"') || "no")
     + " vp9=" + (document.createElement("video").canPlayType('video/webm; codecs="vp9"') || "no"));
-setInterval(poll, 250); poll();
+loop();
 </script>
 """
 
@@ -298,6 +324,77 @@ def write_current(name: str, pack: dict) -> None:
                                "version": main.get("version", name), "transition": transition_of(pack, data),
                                "screens": screens})
 
+def screen_image(name: str, pack: dict, data: dict, screen: str) -> tuple[str, str] | None:
+    """(file, version) of the picture a pack shows on a screen, when it is an image — the same
+    version string write_current gives it, so the page can decode it ahead under that name."""
+    from .screens import pack_screens, shown
+    entry = pack_screens(pack, data).get(screen)
+    s = shown(entry) if entry else None
+    if not s or s[0] != "image" or not os.path.isfile(s[1]) or media_kind(s[1]) != "image":
+        return None
+    return s[1], f"{name}:{os.stat(s[1]).st_mtime_ns}"
+
+
+def preload_list(screen: str) -> list[dict]:
+    """Every pack's image for this screen, for the page to decode before it is asked for."""
+    try:
+        data = load_packs()
+    except (OSError, ValueError):
+        return []
+    out = []
+    for name, pack in (data.get("packs") or {}).items():
+        try:
+            if r := screen_image(name, pack, data, screen):
+                out.append({"version": r[1]})
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return out
+
+
+def image_for_version(version: str, screen: str) -> str | None:
+    """The file behind a version from preload_list — never a path from the URL."""
+    name = version.rpartition(":")[0]
+    try:
+        data = load_packs()
+        pack = (data.get("packs") or {}).get(name)
+        r = screen_image(name, pack, data, screen) if pack else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return r[0] if r and r[1] == version else None
+
+
+WAIT_LIMIT = 25.0  # seconds a long-polled /state is held when nothing changes
+
+
+def wait_change(screen: str, seen: str, pv: str = "", limit: float | None = None) -> None:
+    """Hold a /state request until this screen's version is no longer `seen`. Any process
+    that switches rewrites current.json, so its mtime is watched (15 ms) and the file re-read
+    only when it changed. A page of another version returns at once (it has to reload)."""
+    import time
+    if pv and pv != page_version():
+        return
+    end = time.monotonic() + (WAIT_LIMIT if limit is None else limit)
+    last = None
+    while time.monotonic() < end:
+        try:
+            m = config.CURRENT.stat().st_mtime_ns
+        except OSError:
+            m = None
+        if m != last:
+            try:
+                c = json.loads(config.CURRENT.read_text(encoding="utf-8")) if m is not None else {}
+                last = m
+            except (OSError, ValueError):
+                c = None  # half written: look again next tick
+            if c is not None:
+                per = (c.get("screens") or {}).get(screen)
+                if per is None and screen == "main":
+                    per = {"version": c.get("version")}
+                if (per or {}).get("version") != seen:
+                    return
+        time.sleep(0.015)
+
+
 def request_ok(path_qs: str, host: str | None, token: str) -> bool:
     """Token in ?t= and a loopback Host header (blocks DNS rebinding)."""
     import hmac
@@ -471,11 +568,14 @@ def serve_media(port: int = LIVERY_PORT, token: str | None = None):
             if not request_ok(self.path, self.headers.get("Host"), token):
                 self._send(403, b"", "text/plain")
                 return
+            q = parse_qs(urlsplit(self.path).query)
+            screen = q.get("screen", ["main"])[0]
+            if path == "/state" and q.get("wait", [""])[0]:
+                wait_change(screen, q["wait"][0], q.get("pv", [""])[0])
             try:
                 cur = json.loads(config.CURRENT.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 cur = {}
-            screen = parse_qs(urlsplit(self.path).query).get("screen", ["main"])[0]
             per = (cur.get("screens") or {}).get(screen)
             if per is None and screen == "main":  # state written by an older livery
                 per = {"media": cur.get("media") or cur.get("image"), "kind": cur.get("kind"),
@@ -487,10 +587,13 @@ def serve_media(port: int = LIVERY_PORT, token: str | None = None):
                         "media": media, "kind": per.get("kind"),
                         "version": per.get("version"), "transition": cur.get("transition"),
                         "entry": os.path.basename(media) if media and per.get("kind") == "web" else None,
-                        "file_url": Path(media).resolve().as_uri() if media and per.get("kind") == "web" else None}
+                        "file_url": Path(media).resolve().as_uri() if media and per.get("kind") == "web" else None,
+                        "preload": preload_list(screen)}
                 self._send(200, json.dumps(body).encode(), "application/json")
-            elif path in ("/media", "/image") and media and os.path.isfile(media):
-                self._file(media, cache="v=" in self.path)
+            elif path in ("/media", "/image") and (target := (
+                    media if media and q.get("v", [""])[0] in ("", per.get("version"))
+                    else image_for_version(q.get("v", [""])[0], screen))) and os.path.isfile(target):
+                self._file(target, cache="v=" in self.path)
             elif path == "/shown":  # the page has this screen's new picture up — see switch.show_we
                 v = parse_qs(urlsplit(self.path).query).get("v", [""])[0][:200]
                 try:
@@ -500,6 +603,12 @@ def serve_media(port: int = LIVERY_PORT, token: str | None = None):
                 done[screen] = v
                 save_json(SHOWN, done)
                 self._send(204, b"", "text/plain")
+                try:  # how long from the switch (current.json written) to the picture on screen
+                    import time
+                    ms = (time.time() - config.CURRENT.stat().st_mtime) * 1000
+                    print(f"  page {screen}: shown {v.split(':')[0]} ({per.get('kind')}) after {ms:.0f} ms")
+                except OSError:
+                    pass
             elif path == "/log":
                 msg = parse_qs(urlsplit(self.path).query).get("msg", [""])[0][:200]
                 print("  page:", msg)

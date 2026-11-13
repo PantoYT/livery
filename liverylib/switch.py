@@ -62,11 +62,24 @@ def apply_leds(data: dict, pack: dict) -> str:
         return ", ".join(pool.map(one, names))
 
 def leds_off(data: dict) -> str:
-    """LEDs that outlive the PC go dark at shutdown/logoff/sleep: WLED (it has its own power,
-    while the motherboard, RAM and keyboard lose theirs with the PC anyway) and any LED plugin
-    with an off(data) function, e.g. one that drives a WLED strip its own way."""
+    """LEDs that outlive the PC go dark at shutdown/logoff/sleep: WLED (it has its own power),
+    OpenRGB devices (ARGB headers run on 5 V standby, so a cooler on one keeps the last colour
+    the controller stored, and Static is stored), and any LED plugin with an off(data)
+    function, e.g. one that drives a WLED strip its own way. Static black on every device:
+    the controller keeps it after power-off; the next switch or resume brings the pack back."""
     out = []
     names = data.get("leds", [])
+    if "openrgb" in names:
+        try:
+            import orgb
+            c = orgb.OpenRGB()
+            try:
+                c.color_all((0, 0, 0))
+            finally:
+                c.close()
+            out.append("openrgb off")
+        except Exception as e:
+            out.append(f"openrgb off error: {e}")
     if "wled" in names:
         host = (data.get("wled") or {}).get("host")
         if not host:

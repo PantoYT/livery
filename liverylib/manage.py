@@ -918,14 +918,12 @@ def termwall_style(args: list[str]) -> None:
 
 
 def termwall_run(args: list[str]) -> str:
-    """termwall_api.py ARGS with the installed termwall's own Python; its output, or exit
-    with its error."""
-    script = termwall_dir() / "termwall_api.py"
-    if not script.exists():
+    """termwall ARGS (the program, or a 2.x install's script with its own Python); its output, or
+    exit with its error."""
+    cmd = termwall_cmd(termwall_dir())
+    if cmd is None:
         sys.exit(f"error: no termwall in {termwall_dir()} — livery termwall FOLDER, or install termwall")
-    py = termwall_dir() / "python" / "python.exe"
-    exe = str(py) if py.exists() else sys.executable
-    r = subprocess.run([exe, str(script), *args], capture_output=True, text=True, encoding="utf-8",
+    r = subprocess.run([*cmd, *args], capture_output=True, text=True, encoding="utf-8",
                        errors="replace", creationflags=0x08000000 if os.name == "nt" else 0)
     out = (r.stdout + r.stderr).strip()
     if r.returncode != 0:
@@ -959,12 +957,11 @@ def cmd_check(args: list[str]) -> None:
         print(f"{f.name} and {PACKS.name}: fine")
     except ValueError as e:
         print(f"error: {e}")
-        if not (termwall_dir() / "termwall_api.py").exists():
+        if not has_termwall(termwall_dir()):
             sys.exit(1)
-    if (termwall_dir() / "termwall_api.py").exists():
-        script = termwall_dir() / "termwall_api.py"
-        py = termwall_dir() / "python" / "python.exe"
-        r = subprocess.run([str(py) if py.exists() else sys.executable, str(script), "--check"], capture_output=True,
+    cmd = termwall_cmd(termwall_dir())
+    if cmd:
+        r = subprocess.run([*cmd, "--check"], capture_output=True,
                            text=True, encoding="utf-8", errors="replace",
                            creationflags=0x08000000 if os.name == "nt" else 0)
         print((r.stdout + r.stderr).strip() or "termwall: no --check in this version")

@@ -729,7 +729,7 @@ class LiveryApp(App):
             dot(t, port_open(80, data["wled"]["host"]), "WLED", data["wled"]["host"])
         try:
             tw = livery.termwall_dir()
-            if (tw / "termwall_api.py").exists():
+            if livery.has_termwall(tw):
                 dot(t, port_open(9002), "termwall", ":9002" if port_open(9002) else "its API is not running")
         except Exception:
             pass

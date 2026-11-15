@@ -129,7 +129,7 @@ def setup(args: list[str]) -> None:
 
     # 5. termwall (optional): the live system-stats wallpaper that follows the palette
     tw = termwall_dir()
-    if (tw / "termwall_api.py").exists():
+    if has_termwall(tw):
         print(f"\ntermwall: found in {tw} — it follows the palette")
         others = [d for d in present if d["n"] != main_n]
         has_default = any(isinstance(v, dict) and v.get("default") for v in (data.get("screens") or {}).values())
@@ -141,7 +141,7 @@ def setup(args: list[str]) -> None:
                 print(f"  monitor {side['n']} is now 'side' and shows termwall by default")
     else:
         p = ask_path("\ntermwall (github.com/PantoYT/termwall) — where is its folder? Only if you use it",
-                     "termwall_api.py")
+                     "index.html")
         if p:
             data["termwall"] = str(Path(p).parent)
 

@@ -319,6 +319,25 @@ def save_json(path: Path, data) -> None:
         tmp.unlink(missing_ok=True)
         path.write_text(text, encoding="utf-8")
 
+def has_termwall(folder: Path) -> bool:
+    """A termwall lives there: the compiled program (3.0 on: termwall.exe, termwall on Linux) or the
+    Python server it used to be (termwall_api.py)."""
+    return any((folder / n).exists() for n in ("termwall.exe", "termwall", "termwall_api.py"))
+
+
+def termwall_cmd(folder: Path) -> list[str] | None:
+    """How to run that termwall's commands: the program itself, else its script with its own Python
+    (a 2.x install) or this one. None when there is no termwall."""
+    for name in ("termwall.exe", "termwall"):
+        if (folder / name).is_file():
+            return [str(folder / name)]
+    script = folder / "termwall_api.py"
+    if script.exists():
+        py = folder / "python" / "python.exe"
+        return [str(py) if py.exists() else sys.executable, str(script)]
+    return None
+
+
 def termwall_dir() -> Path:
     """Where termwall (github.com/PantoYT/termwall) reads its theme.json: $LIVERY_TERMWALL,
     "termwall" in packs.json, a termwall folder next to livery, else the one Wallpaper Engine
@@ -333,14 +352,14 @@ def termwall_dir() -> Path:
     except (OSError, ValueError):
         pass
     sibling = HERE.parent / "termwall"
-    if (sibling / "termwall_api.py").exists():
+    if has_termwall(sibling):
         return sibling
     installed = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "termwall"  # its installer / winget
-    if (installed / "termwall_api.py").exists():
+    if has_termwall(installed):
         return installed
     try:
         we = we_exe().parent / "projects" / "myprojects" / "termwall"
-        if (we / "termwall_api.py").exists():  # a junction to the repo; a plain WE copy has no API
+        if has_termwall(we):  # a junction to the repo or the install; a plain WE copy has no server
             return we
     except Exception:
         pass

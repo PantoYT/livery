@@ -250,8 +250,7 @@ puts one on a monitor. `color=picture` (the default of `ascii new`) is the anima
 
 **What it costs.** A picture is drawn once, ahead of the switch, and then costs nothing. Measured
 at 2560x1440 on an RTX 3060: a video takes about 1.4 ms per frame at 30 fps, an animation up to
-3.3 ms at 24 fps, and nothing while a window covers the monitor (Wallpaper Engine and Lively tell
-the page).
+3.3 ms at 24 fps, and nothing while a window covers the monitor.
 
 ## termwall
 

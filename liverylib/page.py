@@ -62,7 +62,8 @@ function warm(list){
 const stills = new Map();   // version → canvas with a picture already drawn in characters
 const queued = new Set();   // versions waiting to be drawn ahead
 const live = new Set();     // layers that draw every frame
-let drawing = Promise.resolve(), engine = null, asciiError = "", paused = false, fpsLimit = 60;
+let drawing = Promise.resolve(), engine = null, asciiError = "", fpsLimit = 60;
+let paused = false, told = false, covered = false, watching = false;
 function asciiFailed(e){
   if (e && e.picture) return;   // a file that can't be read is that file's problem
   if (!asciiError) { asciiError = String(e && e.message || e).slice(0, 150); log("ascii: " + asciiError + " - showing plain pictures"); }
@@ -84,26 +85,45 @@ async function still(v, look){
   log("ascii: " + v.split(":")[0] + " drawn in " + Math.round(performance.now() - t0) + " ms");
   return c;
 }
-// A layer that draws itself: frame(dt) renders into the engine, false = nothing new. At most
-// `fps` a second, nothing at all while the wallpaper is paused or the layer is gone.
+// A layer that draws itself: frame(dt) renders into the engine, false = nothing new. The first
+// frame at once (a switch under a maximized window must not leave the old wallpaper for later),
+// then at most `fps` a second, and none while the wallpaper is paused or the layer is gone.
 function run(el, fps, frame){
   const c = document.createElement("canvas"), A = ascii(); c.width = A.w; c.height = A.h; el.appendChild(c);
-  const ctx = c.getContext("bitmaprenderer", {alpha: false});
+  const ctx = c.getContext("bitmaprenderer", {alpha: false}), draw = dt => { if (frame(dt) !== false) ctx.transferFromImageBitmap(ascii().bitmap()); };
   let last = 0;
+  draw(1 / fps);
   el._tick = now => {
     el._raf = 0;
     if (paused || el._gone) return;
     el._raf = requestAnimationFrame(el._tick);
     if (now - last < 1000 / Math.min(fps, fpsLimit) - 3) return;
     const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / fps; last = now;
-    try { if (frame(dt) !== false) ctx.transferFromImageBitmap(ascii().bitmap()); }
+    try { draw(dt); }
     catch (e) { asciiFailed(e); el._gone = true; }
   };
   live.add(el); el._raf = requestAnimationFrame(el._tick);
+  watch();
 }
-function setPaused(p){  // the engine says when a window covers the monitor
-  if (paused === !!p) return;
-  paused = !!p;
+// Paused while a window covers the monitor. The engine says so, but not to a page that was loaded
+// under one (Wallpaper Engine reports changes only), so the listener is asked as well.
+function setPaused(p){ told = !!p; pause(); }
+async function watch(){
+  if (watching) return;
+  watching = true;
+  while (live.size) {
+    try {  // answered when it changes, or after ~25 s
+      const r = await fetch(API + "/covered?" + T + "&was=" + (covered ? 1 : 0), {cache: "no-store"});
+      if (!r.ok) { covered = false; break; }
+      covered = (await r.text()) === "1";
+    } catch (e) { covered = false; await new Promise(res => setTimeout(res, 5000)); }
+    pause();
+  }
+  watching = covered = false; pause();
+}
+function pause(){
+  if (paused === (told || covered)) return;
+  paused = told || covered;
   for (const el of live) {
     if (el._video) paused ? el._video.pause() : el._video.play().catch(() => {});
     if (!paused && !el._raf) el._raf = requestAnimationFrame(el._tick);
@@ -188,7 +208,8 @@ function show(s){
       el.className = "l"; prep(el, t);
       vid.crossOrigin = "anonymous"; vid.muted = true; vid.loop = true; vid.playsInline = true;
       vid.onerror = () => { if (el._gone) return; log("video error " + (vid.error && vid.error.code) + " for " + v); failed = v; if (loading === v) loading = null; drop(el); };
-      vid.addEventListener("playing", () => {
+      vid.addEventListener("loadeddata", () => {
+        if (paused) vid.pause();
         let at = -1, looked = -9;
         try {
           run(el, 30, () => {
@@ -539,6 +560,27 @@ def wait_change(screen: str, seen: str, pv: str = "", limit: float | None = None
         time.sleep(0.015)
 
 
+def wait_covered(screen: str, was: bool, limit: float | None = None) -> bool:
+    """Is the wallpaper on this screen hidden by windows? Held while the answer stays `was`: the
+    page asks only while it animates something. 0.2 ms a look, 10 a second when hidden (so it
+    moves again at once), 2 otherwise."""
+    import time
+    import winwall
+    from .screens import displays, rect_of, screen_map
+    try:
+        n = screen_map(load_packs(), displays()).get(screen, {}).get("n")
+        rect = rect_of(n) if n is not None else None
+    except (OSError, ValueError):
+        rect = None
+    end = time.monotonic() + (WAIT_LIMIT if limit is None else limit)
+    while rect is not None:
+        now = winwall.covered(rect, (0.02, 0.35, 0.65, 0.98))
+        if now != was or time.monotonic() > end:
+            return now
+        time.sleep(0.1 if was else 0.5)
+    return False
+
+
 def request_ok(path_qs: str, host: str | None, token: str) -> bool:
     """Token in ?t= and a loopback Host header (blocks DNS rebinding)."""
     import hmac
@@ -738,6 +780,8 @@ def serve_media(port: int = LIVERY_PORT, token: str | None = None):
                     media if media and q.get("v", [""])[0] in ("", per.get("version"))
                     else image_for_version(q.get("v", [""])[0], screen))) and os.path.isfile(target):
                 self._file(target, cache="v=" in self.path)
+            elif path == "/covered":  # does a window hide this screen's wallpaper? (animations pause)
+                self._send(200, b"1" if wait_covered(screen, q.get("was", ["0"])[0] == "1") else b"0", "text/plain")
             elif path == "/shown":  # the page has this screen's new picture up — see switch.show_we
                 v = parse_qs(urlsplit(self.path).query).get("v", [""])[0][:200]
                 try:

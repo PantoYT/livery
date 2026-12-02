@@ -764,6 +764,19 @@ def selftest_ascii(theme: dict, check, raises) -> None:
             pre = {p["version"]: p.get("ascii") for p in a["preload"]}
             check(pre.get(b["version"]) == b["ascii"] and a["version"] in pre and pre[a["version"]] is None,
                   "ascii: the page draws ahead under the version the switch will name")
+            import winwall
+            real, hidden = winwall.covered, [True]
+            winwall.covered = lambda rect, points=(): hidden[0]
+            try:
+                from liverylib import screens as scr
+                keep_rect, scr.rect_of = scr.rect_of, lambda n, work=False: (0, 0, 100, 100)
+                url = f"http://127.0.0.1:{httpd.server_address[1]}/covered?screen=main&t=tok&was="
+                check(urllib.request.urlopen(url + "0").read() == b"1", "ascii: the page is told when a window covers the monitor")
+                check(page.wait_covered("main", True, limit=0.2) is True, "ascii: held while that stays so")
+                hidden[0] = False
+                check(urllib.request.urlopen(url + "1").read() == b"0", "ascii: and told at once when it doesn't")
+            finally:
+                winwall.covered, scr.rect_of = real, keep_rect
             check(image_for_version(b["version"], "main") == str(img) and image_for_version(b["version"] + "0", "main") is None,
                   "ascii: the picture is served for exactly that version")
             httpd.shutdown()

@@ -214,8 +214,8 @@ def grab(rect: tuple[int, int, int, int]) -> tuple[int, int, bytes]:
 # desktop icons and every app stay on top of it. WE reloads underneath; then the glass fades
 # out and the new wallpaper appears through it — a crossfade instead of a cut.
 
-def covered(rect: tuple[int, int, int, int]) -> bool:
-    """True when windows hide the wallpaper on that monitor at nine points spread over it (a
+def covered(rect: tuple[int, int, int, int], points: tuple[float, ...] = (0.2, 0.5, 0.8)) -> bool:
+    """True when windows hide the wallpaper on that monitor at points spread over it, nine by default (a
     maximized app, say): then nobody sees a reload, and waiting to see the scene drawn would
     only hold up the next switch. The glass is click-through, so hit-testing goes past it."""
     _dpi_aware()
@@ -226,8 +226,8 @@ def covered(rect: tuple[int, int, int, int]) -> bool:
     user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
     desktop = ("Progman", "WorkerW", "SHELLDLL_DefView", "SysListView32")
     l, t, r, b = rect
-    for fx in (0.2, 0.5, 0.8):
-        for fy in (0.2, 0.5, 0.8):
+    for fx in points:
+        for fy in points:
             hwnd = user32.WindowFromPoint(wintypes.POINT(int(l + (r - l) * fx), int(t + (b - t) * fy)))
             root = user32.GetAncestor(hwnd, 2) if hwnd else None  # GA_ROOT
             cls = ctypes.create_unicode_buffer(64)

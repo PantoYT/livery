@@ -101,7 +101,8 @@ On a picture pack press **`s`** in the board (or `livery ascii PACK on`) while t
 screen. Check:
 - the wallpaper fades to the same picture made of small characters; from a distance it still
   looks like the picture, up close the characters are sharp;
-- `s`, then size 8 and 22, and the looks `cutout` and `single`: each change shows within a second;
+- `s`, then with the arrows size 8 and 22, and the looks `cutout` and `single`: the panel stays
+  open and each change shows within a second;
 - switching to other packs and back is as fast as with plain pictures;
 - `livery ascii new xmas tree` and switch to it: the tree turns, snow falls; with a window
   maximized over it the GPU use in Task Manager drops;

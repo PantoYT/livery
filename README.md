@@ -223,7 +223,8 @@ livery ascii sunset off                 the plain picture again; the settings st
 livery ascii                            every look, setting and animation, with what it takes
 ```
 
-In the board: `s` on a pack. A change shows at once when the pack is on screen. Looks are
+In the board: `s` on a pack opens a panel that stays open: arrows pick a setting and change it, and
+the wallpaper follows at once when the pack is on screen. Looks are
 starting points (`full`, `cutout`: its own colors on near black without a flat background,
 `single`); the settings are the characters (`classic`, `lines`, `braille`, `blocks`, `binary`),
 their size, where the color comes from, how much of it shows between them, contrast, glow,

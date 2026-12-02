@@ -224,6 +224,102 @@ class Choice(ModalScreen[str | None]):
         self.dismiss(None)
 
 
+class AsciiPanel(ModalScreen[None]):
+    """One pack's ASCII settings. Stays open: left/right changes the highlighted one, and the
+    wallpaper follows at once when that pack is on screen."""
+
+    BINDINGS = [Binding("escape,s,q", "close", "close"),
+                Binding("left,minus", "step(-1)", "less", priority=True),
+                Binding("right,plus,equals_sign,space", "step(1)", "more", priority=True)]
+
+    def __init__(self, name: str, on_screen: bool):
+        super().__init__()
+        self.pack_name, self.on_screen = name, on_screen
+        self.notes: list[str] = []     # for the board's log, once the panel closes
+        self.mine: dict | None = None  # settings that are no look: going through the looks must not lose them
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="abox", classes="modal"):
+            yield OptionList(*[Option("", id=r) for r in self.rows()], id="alist")
+            yield Label("", id="awhat")
+            yield Label("up/down: setting   left/right or Enter: change   Esc: close", id="akeys")
+
+    def on_mount(self) -> None:
+        self.query_one("#abox").border_title = f"{self.pack_name} in ASCII"
+        self.query_one(OptionList).focus()
+        self.query_one(OptionList).highlighted = 0
+        self.show()
+
+    def pack(self) -> dict:
+        return livery.load_packs()["packs"][self.pack_name]
+
+    def values(self, p: dict) -> dict:
+        """Every setting as the page would get it, also while ASCII is off."""
+        anim = p.get("anim")
+        return livery.ascii_for({**p, "ascii": {**(p.get("ascii") or {}), "on": True}}, "anim" if anim else "image", anim or "")
+
+    def rows(self) -> list[str]:
+        if self.pack().get("anim"):  # an animation has characters and contrast of its own
+            return [k for k in livery.ASCII_SETTINGS if k not in ("chars", "ground", "contrast", "backdrop")] + ["default"]
+        return ["on", "look", *livery.ASCII_SETTINGS, "default"]
+
+    def row(self) -> str:
+        ol = self.query_one(OptionList)
+        return ol.get_option_at_index(ol.highlighted or 0).id
+
+    def show(self, error: str = "") -> None:
+        p = self.pack()
+        on, look, now = livery.ascii_on(p) or bool(p.get("anim")), livery.look_of(p.get("ascii")), self.values(p)
+        if look is None:
+            self.mine = {k: v for k, v in p["ascii"].items() if k != "on"}
+        ol = self.query_one(OptionList)
+        for r in self.rows():
+            if r == "default":
+                ol.replace_option_prompt(r, "every setting back to its default")
+                continue
+            value = ("on" if on else "off") if r == "on" else (look or "your own") if r == "look" else now[r]
+            t = Text(f"{'ASCII' if r == 'on' else r:12}")
+            t.append(f"< {value:g} >" if isinstance(value, float) else f"< {value} >", style="bold" if on or r == "on" else "dim")
+            ol.replace_option_prompt(r, t)
+        row = self.row()
+        what = ("the pack's picture or video drawn in characters; off keeps the settings" if row == "on" else
+                (livery.LOOKS[look][1] if look else "your own settings; they come round again after the ready-made looks") if row == "look" else
+                "Enter: forget the changes" if row == "default" else livery.ASCII_SETTINGS[row][2])
+        self.query_one("#awhat", Label).update(error or what + (
+            "" if self.on_screen else "\n(this pack is not on screen now: switch to it to see the changes)"))
+
+    def on_option_list_option_highlighted(self, _event) -> None:
+        self.show()
+
+    def on_option_list_option_selected(self, _event) -> None:
+        if self.row() == "default":
+            self.run_ascii("default")
+        else:
+            self.action_step(1)
+
+    def action_step(self, by: int) -> None:
+        row, p = self.row(), self.pack()
+        if row == "on":
+            self.run_ascii("off" if livery.ascii_on(p) else "on")
+        elif row == "look":
+            names = [*livery.LOOKS, *(["mine"] if self.mine is not None else [])]
+            new = names[(names.index(livery.look_of(p.get("ascii")) or "mine") + by) % len(names)]
+            self.run_ascii(*(["look=full", *(f"{k}={v}" for k, v in self.mine.items())] if new == "mine" else [f"look={new}"]))
+        elif row != "default":
+            now = self.values(p)[row]
+            new = livery.ascii_step(row, now, by)
+            if new != now:
+                self.run_ascii(f"{row}={new}")
+
+    def run_ascii(self, *args: str) -> None:
+        out = run_captured(livery.cmd_ascii, [self.pack_name, *args])
+        self.notes.append(out)
+        self.show(out if out.startswith("error") else "")
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
 HELP = """HOW LIVERY WORKS
 
 A pack is one wallpaper plus six colors taken from it. Switching a pack changes the
@@ -451,8 +547,11 @@ class LiveryApp(App):
     #log { height: 7; margin: 0 1 0 1; border: round $foreground 20%; background: $surface; }
     .modal { width: 84; height: auto; max-height: 80%; border: round $accent; background: $panel; padding: 1 2; }
     .modal { border-title-color: $accent; border-title-style: bold; }
-    Prompt, Choice { align: center middle; }
+    Prompt, Choice, AsciiPanel { align: center middle; }
     #q, #cq { margin-bottom: 1; }
+    #alist { margin-bottom: 1; }
+    #awhat { width: 100%; height: 3; }
+    #akeys { color: $secondary; }
     .modal OptionList { height: auto; max-height: 24; background: $panel; border: none; }
     .footer-key--key { color: $accent; text-style: bold; }
     CommandPalette SearchIcon { display: none; }  /* no emoji anywhere */
@@ -1623,45 +1722,24 @@ class LiveryApp(App):
             self.push_screen(Choice(f"termwall for {who} — {title}:", opts + [("keep", "keep as it is")]), picked)
         ask(0)
 
-    ASCII_STEPS = {  # what the board offers; the command takes any value in between
-        "size": [("8", "8: the picture, the characters only up close"), ("10", "10"), ("13", "13"),
-                 ("16", "16"), ("22", "22: big letters, less of the picture")],
-        "ground": [("0", "0: black"), ("0.25", "0.25"), ("0.4", "0.4"), ("0.6", "0.6: nearly the plain picture")],
-        "contrast": [("0.8", "0.8: softer"), ("1", "1"), ("1.3", "1.3"), ("1.7", "1.7: harder")],
-        "glow": [("0", "0: none"), ("0.3", "0.3"), ("0.5", "0.5"), ("0.9", "0.9: a lot")],
-        "scanlines": [("0", "0: none"), ("0.15", "0.15"), ("0.35", "0.35: strong")],
-    }
-
     def action_ascii(self) -> None:
-        """This pack's picture as characters: on or off, a look, or one setting. The wallpaper follows at once."""
+        """This pack's picture as characters: a panel that stays open while you try things."""
         name = self.need_pack()
         if not name:
             return
-        p = self.packs()["packs"][name]
-        on, anim = livery.ascii_on(p), p.get("anim")
+        from liverylib.auto import current_pack
+        from liverylib.screens import pack_screens, shown
+        data = self.packs()
+        if not any(w and w[0] in ("image", "video", "anim") for w in map(shown, pack_screens(data["packs"][name], data).values())):
+            self.log_line(f"{name} has no picture, video or animation that livery draws itself")
+            return
+        panel = AsciiPanel(name, current_pack() == name)
 
-        def run(*args):
-            self.run_job(f"ascii {name} " + " ".join(args), livery.cmd_ascii, [name, *args])
-
-        def picked(v):
-            if v is None:
-                return
-            if v in ("on", "off", "default") or "=" in v:
-                run(v)
-                return
-            takes, _, what = livery.ASCII_SETTINGS[v]
-            opts = self.ASCII_STEPS.get(v) or [(c, c) for c in takes]
-            self.push_screen(Choice(f"{v}: {what}", [(f"{v}={c}", label) for c, label in opts]), picked)
-        opts = [] if anim else [("off", "off: the plain picture again (the settings stay)") if on else
-                                ("on", "on: draw this pack's picture or video in characters")]
-        if not anim:
-            opts += [(f"look={n}", f"look {n}: {what}") for n, (_, what) in livery.LOOKS.items()]
-        if on or anim:
-            now = livery.ascii_for(p, "anim" if anim else "image", anim or "")
-            opts += [(k, f"{k}: {now[k]}") for k in livery.ASCII_SETTINGS
-                     if not (anim and k in ("chars", "ground", "contrast", "backdrop"))]
-            opts.append(("default", "every setting back to its default"))
-        self.push_screen(Choice(f"{name} in ASCII:", opts), picked)
+        def closed(_) -> None:
+            if panel.notes:  # the last line says what it looks like now
+                self.log_line(f"> ascii {name}\n{panel.notes[-1]}")
+                self.refresh_all()
+        self.push_screen(panel, closed)
 
     def action_add_anim(self) -> None:
         def picked(a):

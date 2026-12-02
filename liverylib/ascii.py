@@ -52,6 +52,19 @@ LOOKS = {
                "one color, the pack's accent, on near black, like an old terminal"),
 }
 
+# how far one press goes in the board
+ASCII_STEPS = {"size": 1, "ground": 0.1, "contrast": 0.1, "glow": 0.1, "scanlines": 0.05}
+
+
+def ascii_step(key: str, value, by: int):
+    """The next value of a setting in that direction: numbers stop at their ends, words go round."""
+    takes = ASCII_SETTINGS[key][0]
+    if isinstance(takes[0], str):
+        return takes[(takes.index(value) + by) % len(takes)]
+    v = round(min(takes[1], max(takes[0], value + by * ASCII_STEPS[key])), 3)
+    return int(v) if isinstance(takes[0], int) else v
+
+
 CODE = Path(__file__).resolve().parent
 
 
@@ -138,6 +151,12 @@ livery ascii PACK look=full|cutout|single   a starting point: every setting at o
 livery ascii PACK KEY=VALUE ...       change settings (and turn it on), e.g. size=8 chars=braille
 livery ascii PACK default             every setting back to its default
 livery ascii new NAME ANIMATION [KEY] a pack that is an animation"""
+
+
+def look_of(settings: dict | None) -> str | None:
+    """The look these settings are, None when somebody changed something since."""
+    mine = {k: v for k, v in (settings or {}).items() if k != "on"}
+    return next((n for n, (d, _) in LOOKS.items() if d == mine), None)
 
 
 def _show(v) -> str:

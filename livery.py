@@ -689,6 +689,12 @@ def selftest_ascii(theme: dict, check, raises) -> None:
           "ascii: values from the command line")
     for k, v in (("size", "8.5"), ("size", 99), ("size", True), ("glow", "nan"), ("glow", "x"), ("chars", "emoji"), ("look", "full")):
         raises(lambda: ascii_value(k, v), f"ascii: {k}={v} is refused")
+    check(ascii_step("size", 10, 1) == 11 and ascii_step("size", 6, -1) == 6 and ascii_step("size", 40, 1) == 40
+          and ascii_step("glow", 0.2, 1) == 0.3 and ascii_step("glow", 0.0, -1) == 0 and ascii_step("color", "accent", 1) == "picture"
+          and ascii_step("chars", "classic", -1) == "binary", "ascii: one step of a setting; numbers stop, words go round")
+    check(set(ASCII_STEPS) == {k for k, (t, _, _) in ASCII_SETTINGS.items() if not isinstance(t[0], str)}, "ascii: every number has a step")
+    check(look_of({}) == "full" and look_of({**LOOKS["single"][0], "on": False}) == "single" and look_of({"size": 9}) is None,
+          "ascii: which look a pack has")
     for n, (d, _) in LOOKS.items():
         check(all(ascii_value(k, v) == v for k, v in d.items()), f"ascii: look {n} is made of valid settings")
     check(all(ascii_value(k, d) == d for k, (_, d, _) in ASCII_SETTINGS.items())

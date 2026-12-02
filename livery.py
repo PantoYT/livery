@@ -74,7 +74,7 @@ is there, else %APPDATA%/livery. Start from packs.example.json.
     livery autostart on|off             the listener at logon (a Task Scheduler task)
     livery version                      this version and where code and settings live
     livery update FILE.zip              update from a newer livery ZIP (settings stay); without a
-                                        file: the newest GitHub release, once the repo is public
+                                        file: the newest GitHub release
     livery selftest
 
 Taking a hotkey that another pack uses does not delete that pack — it goes to the stash.

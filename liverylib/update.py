@@ -3,7 +3,6 @@
     livery version                  this version, the code folder, the settings folder
     livery update FILE.zip|FOLDER   update from a livery ZIP (or an unpacked one)
     livery update                   a git clone: git pull; otherwise the newest GitHub release
-                                    (once the repo is public)
     livery update --check           only say whether there is something newer
 
 Only the code is replaced: packs.json, state/, plugins/ and media/ live in the settings folder
@@ -158,7 +157,7 @@ def cmd_update(args: list[str]) -> None:
     else:
         found = latest_release()
         if found is None:
-            sys.exit("no GitHub release to reach (livery's repo isn't public yet) — update from the ZIP you got: "
+            sys.exit("no GitHub release to reach (no internet, or there is none yet) — update from a ZIP: "
                      "livery update C:\\path\\to\\livery.zip")
         new, url = found
         if check:

@@ -18,12 +18,12 @@ Every part is optional: livery with nothing but Windows and a few pictures alrea
 
 ![the board: packs](docs/board.png)
 
-| monitors | apps and lights |
-|---|---|
-| ![the board: monitors](docs/screens.png) | ![the board: apps](docs/apps.png) |
+| monitors | apps and lights | a pack in [ASCII](#ascii) |
+|---|---|---|
+| ![the board: monitors](docs/screens.png) | ![the board: apps](docs/apps.png) | ![the board: ASCII settings](docs/ascii-panel.png) |
 
-> **Experimental, early work in progress (v0.4).** Used daily on one Windows 11 PC and
-> tested on two more. Windows 10/11 only, and that is not likely to change (see
+> **Experimental, early work in progress (v0.6).** Used daily on one Windows 11 PC and
+> tested on two more (ASCII on one, with Wallpaper Engine and an NVIDIA card). Windows 10/11 only, and that is not likely to change (see
 > [Roadmap](#roadmap)). The app integrations patch other programs (Vencord's CSS, Spicetify,
 > Vivaldi's `window.html`, Chrome's preferences), so an update of one of them can break its
 > colors until livery catches up; everything else keeps working.
@@ -222,6 +222,8 @@ livery ascii sunset look=single         one color, the pack's accent, on near bl
 livery ascii sunset off                 the plain picture again; the settings stay
 livery ascii                            every look, setting and animation, with what it takes
 ```
+
+![a sunset in ASCII: the whole screen, and a corner of it three times as large](docs/ascii-picture.jpg)
 
 In the board: `s` on a pack opens a panel that stays open: arrows pick a setting and change it, and
 the wallpaper follows at once when the pack is on screen. Looks are

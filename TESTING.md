@@ -3,12 +3,12 @@
 **livery** switches the desktop theme with one key: the wallpaper plus matching colors for
 Discord, Spotify, the browser and RGB lighting. The palette is derived from the wallpaper.
 
-Version 0.4, experimental: used daily on one PC and tested on two more. Expect bugs. Note
+Version 0.6, experimental: used daily on one PC and tested on two more. Expect bugs. Note
 every point where you got stuck or had to guess.
 
 ## 1. Install (~5 min)
 
-1. Download `livery-setup-0.5.0.exe` (from the release, or the file you were sent) and run it.
+1. Download `livery-setup-0.6.0.exe` (from the release, or the file you were sent) and run it.
    SmartScreen may warn about an unsigned file: **More info -> Run anyway**. No admin rights
    are needed.
 2. Tick the extras you want to try (all off by default): termwall, Vencord (Discord),
@@ -96,6 +96,9 @@ say). Check that each pack puts the right thing on each monitor after a switch.
 - Wallpaper sound: **`M`** (or `livery mute on`).
 
 ## ASCII
+
+New in 0.6 and so far tried on one PC only (Wallpaper Engine, NVIDIA), so this part helps the
+most, above all with **Lively** or an **AMD or Intel** graphics card: say which you have.
 
 On a picture pack press **`s`** in the board (or `livery ascii PACK on`) while that pack is on
 screen. Check:

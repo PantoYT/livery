@@ -37,9 +37,9 @@ SWATCH_KEYS = ("bg", "faint", "dim", "text", "secondary", "accent")
 FREE = "__free__"
 THUMB_W, THUMB_H = 56, 32  # pixels before the layout is known; then the card width decides
 # every pack kind (config.pack_kind); anything new still shows, just by its raw name
-KIND_LABELS = {"image": "img", "video": "vid", "baked": "bak", "scene": "we", "web": "web", "screens": "scr"}
+KIND_LABELS = {"image": "img", "video": "vid", "baked": "bak", "scene": "we", "web": "web", "screens": "scr", "anim": "asc"}
 KIND_NAMES = {"image": "image", "video": "video", "baked": "baked WE scene (loop)", "scene": "Wallpaper Engine scene",
-              "screens": "other screens only", "web": "web wallpaper"}
+              "screens": "other screens only", "web": "web wallpaper", "anim": "ASCII animation"}
 TABS = ("packs", "screens", "apps", "settings", "console")
 
 
@@ -280,6 +280,8 @@ class PacksPane(Vertical):
         Binding("g", "app.pack_engine", "engine", show=False),
         Binding("b", "app.bake", "bake", show=False),
         Binding("o", "app.poster", "poster", show=False),
+        Binding("s", "app.ascii", "ASCII"),
+        Binding("n", "app.add_anim", "new: animation", show=False),
         Binding("w", "app.termwall_look", "termwall"),
         Binding("x", "app.remove", "delete"),
     ]
@@ -360,6 +362,8 @@ ACTIONS = [
     ("apply", "Switch to the selected pack"),
     ("add_image", "New pack from a picture or video"),
     ("add_workshop", "New pack from a Wallpaper Engine wallpaper"),
+    ("add_anim", "New pack from an ASCII animation (tree, rain, spin)"),
+    ("ascii", "ASCII: this pack's picture drawn in characters, and how"),
     ("set_key", "Give the pack a hotkey (or put it in the stash)"),
     ("place", "What the pack shows on each monitor"),
     ("edit_color", "Change one color of the palette"),
@@ -624,9 +628,8 @@ class LiveryApp(App):
             self.refresh_settings()
 
     def row(self, key: str, name: str, p: dict, cur: str | None):
-        src = livery.pack_source(p)
         mark = Text("● now", style="bold") if name == cur else (
-            Text("file missing", style="italic") if src and not os.path.exists(src) else Text(""))
+            Text("file missing", style="italic") if livery.source_missing(p) else Text(""))
         kind = livery.pack_kind(p)
         return (Text(key, style="bold"), Text(name, style="bold" if name == cur else ""),
                 Text(KIND_LABELS.get(kind, kind), style="dim"), palette_strip(p["theme"]), mark)
@@ -671,6 +674,10 @@ class LiveryApp(App):
                 t.append(f" {kind_:9} {os.path.basename(path)}")
                 t.append("  (screen default)\n" if default else "\n", style="dim italic")
             t.append("p: change what it shows on each monitor", style="dim italic")
+        if look := livery.ascii_text(p):
+            t.append("\nascii   ", style="bold")
+            t.append(look)
+            t.append("  (s)", style="dim italic")
         body.update(t)
         w, h = self.thumb_size()
         if self._thumb_for != (name, w):
@@ -698,7 +705,7 @@ class LiveryApp(App):
         except Exception:
             px = None
         art = thumbs.quadrants(px, w * 2, h * 2) if px else Text(
-            "\n\n\n\n\n\n\nno preview for this kind of wallpaper", justify="center")
+            "\n\n\n\n\n\n\n" + (livery.ANIMATIONS.get(pack.get("anim")) or "no preview for this kind of wallpaper"), justify="center")
         self.call_from_thread(self._show_thumb, name, art)
 
     def _show_thumb(self, name: str, art) -> None:
@@ -817,7 +824,8 @@ class LiveryApp(App):
         gets a string for resolve_content, or None for "the default" / "nothing"."""
         opts = [("file", "a picture or a video file"),
                 ("workshop", "a Wallpaper Engine wallpaper (Workshop id or Steam link)"),
-                ("html", "a web page (.html file)")]
+                ("html", "a web page (.html file)"),
+                ("anim", "an ASCII animation: " + ", ".join(livery.ANIMATIONS))]
         try:
             if (livery.termwall_dir() / "index.html").exists():
                 opts.append(("termwall", "termwall: live system stats in the pack's colors"))
@@ -833,6 +841,8 @@ class LiveryApp(App):
                 then("termwall")
             elif v == "none":
                 then(None)
+            elif v == "anim":
+                self.push_screen(Choice("Which animation?", list(livery.ANIMATIONS.items())), lambda a: a and then(f"anim:{a}"))
             elif v == "file":
                 self.push_screen(Prompt("Path to the picture or video (Explorer: right-click, Copy as path):",
                                         r"C:\Users\me\Pictures\wall.png"), lambda s: s and checked_file(s))
@@ -1612,6 +1622,53 @@ class LiveryApp(App):
                 ask(i + 1)
             self.push_screen(Choice(f"termwall for {who} — {title}:", opts + [("keep", "keep as it is")]), picked)
         ask(0)
+
+    ASCII_STEPS = {  # what the board offers; the command takes any value in between
+        "size": [("8", "8: the picture, the characters only up close"), ("10", "10"), ("13", "13"),
+                 ("16", "16"), ("22", "22: big letters, less of the picture")],
+        "ground": [("0", "0: black"), ("0.25", "0.25"), ("0.4", "0.4"), ("0.6", "0.6: nearly the plain picture")],
+        "contrast": [("0.8", "0.8: softer"), ("1", "1"), ("1.3", "1.3"), ("1.7", "1.7: harder")],
+        "glow": [("0", "0: none"), ("0.3", "0.3"), ("0.5", "0.5"), ("0.9", "0.9: a lot")],
+        "scanlines": [("0", "0: none"), ("0.15", "0.15"), ("0.35", "0.35: strong")],
+    }
+
+    def action_ascii(self) -> None:
+        """This pack's picture as characters: on or off, a look, or one setting. The wallpaper follows at once."""
+        name = self.need_pack()
+        if not name:
+            return
+        p = self.packs()["packs"][name]
+        on, anim = livery.ascii_on(p), p.get("anim")
+
+        def run(*args):
+            self.run_job(f"ascii {name} " + " ".join(args), livery.cmd_ascii, [name, *args])
+
+        def picked(v):
+            if v is None:
+                return
+            if v in ("on", "off", "default") or "=" in v:
+                run(v)
+                return
+            takes, _, what = livery.ASCII_SETTINGS[v]
+            opts = self.ASCII_STEPS.get(v) or [(c, c) for c in takes]
+            self.push_screen(Choice(f"{v}: {what}", [(f"{v}={c}", label) for c, label in opts]), picked)
+        opts = [] if anim else [("off", "off: the plain picture again (the settings stay)") if on else
+                                ("on", "on: draw this pack's picture or video in characters")]
+        if not anim:
+            opts += [(f"look={n}", f"look {n}: {what}") for n, (_, what) in livery.LOOKS.items()]
+        if on or anim:
+            now = livery.ascii_for(p, "anim" if anim else "image", anim or "")
+            opts += [(k, f"{k}: {now[k]}") for k in livery.ASCII_SETTINGS
+                     if not (anim and k in ("chars", "ground", "contrast", "backdrop"))]
+            opts.append(("default", "every setting back to its default"))
+        self.push_screen(Choice(f"{name} in ASCII:", opts), picked)
+
+    def action_add_anim(self) -> None:
+        def picked(a):
+            if a:
+                self.ask_name(a, lambda n: self.run_job(f"new pack {n}", livery.cmd_ascii,
+                                                        ["new", n, a, *([k] if (k := self.free_key_hint()) else [])]))
+        self.push_screen(Choice("Which animation?", [(n, f"{n}: {what}") for n, what in livery.ANIMATIONS.items()]), picked)
 
     def action_termwall_look(self) -> None:
         name = self.need_pack()

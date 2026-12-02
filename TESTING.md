@@ -95,6 +95,18 @@ monitor on the right, Enter: picture, video, Workshop wallpaper, web page or ter
 say). Check that each pack puts the right thing on each monitor after a switch.
 - Wallpaper sound: **`M`** (or `livery mute on`).
 
+## ASCII
+
+On a picture pack press **`s`** in the board (or `livery ascii PACK on`) while that pack is on
+screen. Check:
+- the wallpaper fades to the same picture made of small characters; from a distance it still
+  looks like the picture, up close the characters are sharp;
+- `s`, then size 8 and 22, and the looks `cutout` and `single`: each change shows within a second;
+- switching to other packs and back is as fast as with plain pictures;
+- `livery ascii new xmas tree` and switch to it: the tree turns, snow falls; with a window
+  maximized over it the GPU use in Task Manager drops;
+- `s`, off: the plain picture is back.
+
 ## 5. Report
 
 - Every point where you **stopped or guessed**.

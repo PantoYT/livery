@@ -10,6 +10,8 @@ from pathlib import Path
 
 from . import config
 from .config import *  # noqa: F401,F403
+from .ascii import ascii_for, ascii_js, ascii_tag
+from .screens import PAGE_KINDS
 
 
 PAGE = """<!doctype html>
@@ -19,8 +21,10 @@ PAGE = """<!doctype html>
 html,body{margin:0;height:100%;background:#000;overflow:hidden}
 .l{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:center/cover no-repeat;opacity:0}
 .l.on{opacity:1;filter:none;transform:none}
+.l>canvas{width:100%;height:100%;display:block}
 </style>
 <script src="token.js"></script>
+<script src="ascii.js"></script>
 <script>
 // The current pack's image or video from the livery listener (127.0.0.1:%PORT%), crossfaded —
 // no Wallpaper Engine reload. token.js is written by the listener at start; without the
@@ -35,21 +39,92 @@ const cache = new Map();    // version → Image, decoded ahead for every image 
 const mediaUrl = v => API + "/media?v=" + encodeURIComponent(v) + "&" + T;
 function warm(list){
   // Decode every pack's picture once, in the background: a switch then only swaps layers
-  // instead of fetching a big PNG from the listener and decoding it first.
-  const keep = new Set((list || []).map(p => p.version));
-  for (const v of [...cache.keys()]) if (!keep.has(v)) cache.delete(v);
-  for (const v of keep) {
+  // instead of fetching a big PNG from the listener and decoding it first. A pack in ASCII is
+  // drawn ahead the same way, one after another.
+  const keep = new Map((list || []).map(p => [p.version, p.ascii]));
+  for (const m of [cache, stills]) for (const v of [...m.keys()]) if (!keep.has(v) && v !== shown) m.delete(v);
+  for (const [v, look] of keep) {
+    if (look && !asciiError) {
+      if (!stills.has(v) && !queued.has(v)) {
+        queued.add(v);
+        drawing = drawing.then(() => new Promise(r => setTimeout(r, 200))).then(() => still(v, look)).catch(asciiFailed).then(() => queued.delete(v));
+      }
+      continue;
+    }
     if (cache.has(v)) continue;
     const img = new Image(); img.decoding = "async"; img.src = mediaUrl(v);
     cache.set(v, img);
     img.decode().catch(() => cache.delete(v));
   }
 }
+// ── ASCII: ascii.js draws a picture or a video as characters, or an animation that is made of
+// them. One WebGL context for the whole page, made when the first pack wants it.
+const stills = new Map();   // version → canvas with a picture already drawn in characters
+const queued = new Set();   // versions waiting to be drawn ahead
+const live = new Set();     // layers that draw every frame
+let drawing = Promise.resolve(), engine = null, asciiError = "", paused = false, fpsLimit = 60;
+function asciiFailed(e){
+  if (e && e.picture) return;   // a file that can't be read is that file's problem
+  if (!asciiError) { asciiError = String(e && e.message || e).slice(0, 150); log("ascii: " + asciiError + " - showing plain pictures"); }
+}
+function ascii(){
+  const w = Math.max(1, Math.round(innerWidth * devicePixelRatio)), h = Math.max(1, Math.round(innerHeight * devicePixelRatio));
+  if (!engine || engine.w !== w || engine.h !== h || engine.gl.isContextLost()) engine = new LiveryAscii.Ascii(w, h);
+  return engine;
+}
+async function still(v, look){
+  if (stills.has(v)) return stills.get(v);
+  const img = new Image(); img.crossOrigin = "anonymous"; img.src = mediaUrl(v);  // WebGL takes only pictures it may read
+  try { await img.decode(); } catch (e) { throw {picture: true}; }
+  const A = ascii(), c = document.createElement("canvas"), t0 = performance.now();
+  A.load(img, img.naturalWidth, img.naturalHeight); A.render(look);
+  const bmp = A.bitmap();
+  c.width = A.w; c.height = A.h; c.getContext("2d", {alpha: false}).drawImage(bmp, 0, 0); bmp.close();
+  stills.set(v, c);
+  log("ascii: " + v.split(":")[0] + " drawn in " + Math.round(performance.now() - t0) + " ms");
+  return c;
+}
+// A layer that draws itself: frame(dt) renders into the engine, false = nothing new. At most
+// `fps` a second, nothing at all while the wallpaper is paused or the layer is gone.
+function run(el, fps, frame){
+  const c = document.createElement("canvas"), A = ascii(); c.width = A.w; c.height = A.h; el.appendChild(c);
+  const ctx = c.getContext("bitmaprenderer", {alpha: false});
+  let last = 0;
+  el._tick = now => {
+    el._raf = 0;
+    if (paused || el._gone) return;
+    el._raf = requestAnimationFrame(el._tick);
+    if (now - last < 1000 / Math.min(fps, fpsLimit) - 3) return;
+    const dt = last ? Math.min(0.1, (now - last) / 1000) : 1 / fps; last = now;
+    try { if (frame(dt) !== false) ctx.transferFromImageBitmap(ascii().bitmap()); }
+    catch (e) { asciiFailed(e); el._gone = true; }
+  };
+  live.add(el); el._raf = requestAnimationFrame(el._tick);
+}
+function setPaused(p){  // the engine says when a window covers the monitor
+  if (paused === !!p) return;
+  paused = !!p;
+  for (const el of live) {
+    if (el._video) paused ? el._video.pause() : el._video.play().catch(() => {});
+    if (!paused && !el._raf) el._raf = requestAnimationFrame(el._tick);
+  }
+}
+window.wallpaperPropertyListener = {   // Wallpaper Engine
+  setPaused, applyGeneralProperties(p){ if (p && p.fps > 0) fpsLimit = p.fps; }
+};
+window.livelyWallpaperPlaybackChanged = d => { try { setPaused(JSON.parse(d).IsPaused); } catch (e) {} };  // Lively
 function log(msg){ fetch(API + "/log?msg=" + encodeURIComponent(msg) + "&" + T).catch(() => {}); }
 function onForbidden(){  // listener restarted → new token → reload (at most once per 10 s)
   let last;
   try { last = +sessionStorage.getItem("ri-reload") || 0; } catch (e) { return; }
   if (Date.now() - last > 10000) { try { sessionStorage.setItem("ri-reload", String(Date.now())); } catch (e) {} location.reload(); }
+}
+function newPage(v){  // once per version: when the file on disk is still the old one, reloading again can't help
+  try {
+    if (sessionStorage.getItem("ri-page") === v) return false;
+    sessionStorage.setItem("ri-page", v);
+  } catch (e) { return false; }
+  location.reload(); return true;
 }
 // Transition styles: the new layer starts blurred / zoomed / shifted and settles while it fades in.
 const START = {blur: ["blur(28px)", ""], zoom: ["", "scale(1.08)"], slide: ["", "translateX(6%)"]};
@@ -70,6 +145,8 @@ function reveal(el, version){
   for (const old of [...document.querySelectorAll(".l")]) if (old !== el) setTimeout(() => drop(old), ms + 100);
 }
 function drop(el){
+  el._gone = true; live.delete(el);
+  if (el._video) { el._video.pause(); el._video.removeAttribute("src"); el._video.load(); }
   if (el.tagName === "VIDEO") { el.pause(); el.removeAttribute("src"); el.load(); }  // frees the decoder
   el.remove();
 }
@@ -82,12 +159,58 @@ async function poll(){
     seen = s.version || "";
     warm(s.preload);
     // livery rewrote this page (an update): WE/Lively keep the old one in memory — reload once
-    if (s.page && s.page !== PAGE_V) { location.reload(); return; }
-    if (!s.media || s.version === shown || s.version === loading || s.version === failed) return;
+    if (s.page && s.page !== PAGE_V && newPage(s.page)) return;
+    if (!(s.media || s.kind === "anim") || s.version === shown || s.version === loading || s.version === failed) return;
     loading = s.version;
+    now = s;
+    show(s);
+  } catch (e) { /* listener not running — keep what is shown */ }
+}
+let now = null;             // what the listener last told this screen to show
+function show(s){
     const url = mediaUrl(s.version), v = s.version;
     const t = s.transition || {style: "fade", ms: 350};
-    if (s.kind === "web") {
+    const plain = why => { asciiFailed(why); if (loading === v) { if (s.kind === "anim") { failed = v; loading = null; } else show({...s, ascii: null}); } };
+    if (s.ascii && asciiError) return plain(asciiError);
+    if (s.kind === "anim") {
+      const el = document.createElement("div"); el.className = "l"; prep(el, t);
+      try {
+        const A = ascii(), Scene = LiveryScenes[s.ascii.anim], f = A.fit("classic", s.ascii.size), scene = new Scene(f.cols, f.rows, f.aspect);
+        let time = 0, first = true;
+        run(el, 24, dt => {
+          time += dt; scene.step(dt, time); ascii().scene(scene.grid, Scene.OWN, s.ascii);
+          if (first) { first = false; setTimeout(() => reveal(el, v)); }
+        });
+        document.body.appendChild(el);
+      } catch (e) { plain(e); }
+    } else if (s.ascii && s.kind === "video") {
+      const el = document.createElement("div"), vid = el._video = document.createElement("video");
+      el.className = "l"; prep(el, t);
+      vid.crossOrigin = "anonymous"; vid.muted = true; vid.loop = true; vid.playsInline = true;
+      vid.onerror = () => { if (el._gone) return; log("video error " + (vid.error && vid.error.code) + " for " + v); failed = v; if (loading === v) loading = null; drop(el); };
+      vid.addEventListener("playing", () => {
+        let at = -1, looked = -9;
+        try {
+          run(el, 30, () => {
+            if (vid.readyState < 2 || vid.currentTime === at) return false;
+            at = vid.currentTime;
+            const A = ascii(), again = Math.abs(at - looked) > 2; if (again) looked = at;
+            A.load(vid, vid.videoWidth, vid.videoHeight, again, el); A.render(s.ascii, true);
+            if (el.dataset.first !== "0") { el.dataset.first = "0"; setTimeout(() => reveal(el, v)); }
+          });
+        } catch (e) { drop(el); plain(e); }
+      }, {once: true});
+      document.body.appendChild(el);
+      vid.src = url; vid.play().catch(() => {});
+    } else if (s.ascii) {
+      still(v, s.ascii).then(c => {
+        const el = document.createElement("div"); el.className = "l"; prep(el, t);
+        el.appendChild(c); document.body.appendChild(el); reveal(el, v);
+      }).catch(e => {
+        if (!e.picture) return plain(e);
+        log("image error for " + v); failed = v; if (loading === v) loading = null;
+      });
+    } else if (s.kind === "web") {
       // A web wallpaper (its own folder, served by the listener under /web/SCREEN/VERSION/)
       // in an iframe — it keeps running like in WE, and switching needs no reload.
       const el = document.createElement("iframe");
@@ -120,8 +243,16 @@ async function poll(){
         document.body.appendChild(el); reveal(el, v);
       }, () => { log("image error for " + v); failed = v; if (loading === v) loading = null; });
     }
-  } catch (e) { /* listener not running — keep what is shown */ }
 }
+let sized = 0;
+addEventListener("resize", () => {  // another resolution: the characters are drawn for exact pixels
+  clearTimeout(sized);
+  sized = setTimeout(() => {
+    if (!engine || engine.w === Math.round(innerWidth * devicePixelRatio) && engine.h === Math.round(innerHeight * devicePixelRatio)) return;
+    stills.clear();
+    if (now && now.ascii) { loading = now.version; show({...now, transition: {style: "none", ms: 0}}); }
+  }, 400);
+});
 async function loop(){
   for (;;) {
     const before = seen, t0 = Date.now();
@@ -165,7 +296,7 @@ _token: list[str] = []  # the listener's token for this run, once known
 
 def page_version() -> str:
     import hashlib
-    return hashlib.sha1(f"{PAGE}|{LIVERY_PORT}".encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha1(f"{PAGE}|{ascii_js()}|{LIVERY_PORT}".encode("utf-8")).hexdigest()[:12]
 
 def page_html(screen: str = "main") -> str:
     return (PAGE.replace("%PORT%", str(LIVERY_PORT)).replace("%SCREEN%", screen)
@@ -227,6 +358,7 @@ def install_page(folder: Path, screen: str = "main") -> Path:
     current token next to it. Remembered, so a new token reaches every copy."""
     folder.mkdir(parents=True, exist_ok=True)
     page = folder / "index.html"
+    _write_in_place(folder / "ascii.js", ascii_js())  # first: the page names its version, so it has to be there
     if _write_in_place(page, page_html(screen)):
         mark_rewritten(page)
     try:
@@ -253,6 +385,7 @@ def ensure_project(projects: Path | None = None, screen: str = "main") -> Path:
         (dest / sub).mkdir(parents=True, exist_ok=True)
     page = install_page(dest, screen) if real else dest / "index.html"
     if not real:  # selftest: no state, no token registry
+        _write_in_place(dest / "ascii.js", ascii_js())
         _write_in_place(page, page_html(screen))
     pj = dest / "project.json"
     meta = json.loads(pj.read_text(encoding="utf-8")) if pj.exists() else {}
@@ -292,8 +425,8 @@ def web_copy(src: Path, screen: str) -> Path:
     return dst / src.name
 
 def write_current(name: str, pack: dict) -> None:
-    """current.json: the pack, and per screen the image/video its page should show. A screen
-    the pack doesn't mention keeps what it had (its page sees no new version)."""
+    """current.json: the pack, and per screen what its page should show. A screen the pack
+    doesn't mention keeps what it had (its page sees no new version)."""
     from .screens import pack_screens, shown
     STATE.mkdir(parents=True, exist_ok=True)
     try:
@@ -307,16 +440,20 @@ def write_current(name: str, pack: dict) -> None:
     screens = dict(prev)
     for sname, entry in pack_screens(pack, data).items():
         s = shown(entry)
-        if s and s[0] in ("image", "video", "web"):
+        if s and s[0] in PAGE_KINDS:
             media = s[1]
+            look = ascii_for(pack, *s, own=is_own(pack, sname))
+            if s[0] == "anim":
+                screens[sname] = {"media": None, "kind": "anim", "version": f"{name}:{media}{ascii_tag(look)}", "ascii": look}
+                continue
             if s[0] == "web" and (pack.get("engine") or engine_of(data)) == "we" and os.path.isfile(media):
                 try:
                     media = web_copy(Path(media), sname).as_posix()
                 except OSError as e:
                     print(f"  {sname}: copying the web wallpaper into the WE project failed ({e})")
-            version = f"{name}:{os.stat(media).st_mtime_ns}" if os.path.exists(media) else name
+            version = (f"{name}:{os.stat(media).st_mtime_ns}" if os.path.exists(media) else name) + ascii_tag(look)
             screens[sname] = {"media": media, "kind": "web" if s[0] == "web" else media_kind(media),
-                              "version": version}
+                              "version": version, **({"ascii": look} if look else {})}
         else:
             screens.pop(sname, None)  # that screen shows a WE project or a page now
     main = screens.get("main") or {}
@@ -324,15 +461,22 @@ def write_current(name: str, pack: dict) -> None:
                                "version": main.get("version", name), "transition": transition_of(pack, data),
                                "screens": screens})
 
-def screen_image(name: str, pack: dict, data: dict, screen: str) -> tuple[str, str] | None:
-    """(file, version) of the picture a pack shows on a screen, when it is an image — the same
-    version string write_current gives it, so the page can decode it ahead under that name."""
+def is_own(pack: dict, screen: str) -> bool:
+    """Did the pack itself put something on this screen (not the monitor's default)?"""
+    return screen == "main" or screen in (pack.get("screens") or {})
+
+
+def screen_image(name: str, pack: dict, data: dict, screen: str) -> tuple[str, str, dict | None] | None:
+    """(file, version, ASCII settings or None) of the picture a pack shows on a screen, when it is
+    an image — the same version string write_current gives it, so the page can decode it (or draw
+    it in characters) ahead under that name."""
     from .screens import pack_screens, shown
     entry = pack_screens(pack, data).get(screen)
     s = shown(entry) if entry else None
     if not s or s[0] != "image" or not os.path.isfile(s[1]) or media_kind(s[1]) != "image":
         return None
-    return s[1], f"{name}:{os.stat(s[1]).st_mtime_ns}"
+    look = ascii_for(pack, *s, own=is_own(pack, screen))
+    return s[1], f"{name}:{os.stat(s[1]).st_mtime_ns}{ascii_tag(look)}", look
 
 
 def preload_list(screen: str) -> list[dict]:
@@ -345,7 +489,7 @@ def preload_list(screen: str) -> list[dict]:
     for name, pack in (data.get("packs") or {}).items():
         try:
             if r := screen_image(name, pack, data, screen):
-                out.append({"version": r[1]})
+                out.append({"version": r[1], **({"ascii": r[2]} if r[2] else {})})
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return out
@@ -585,7 +729,7 @@ def serve_media(port: int = LIVERY_PORT, token: str | None = None):
             if path == "/state":
                 body = {"pack": cur.get("pack"), "screen": screen, "page": page_version(),
                         "media": media, "kind": per.get("kind"),
-                        "version": per.get("version"), "transition": cur.get("transition"),
+                        "version": per.get("version"), "transition": cur.get("transition"), "ascii": per.get("ascii"),
                         "entry": os.path.basename(media) if media and per.get("kind") == "web" else None,
                         "file_url": Path(media).resolve().as_uri() if media and per.get("kind") == "web" else None,
                         "preload": preload_list(screen)}

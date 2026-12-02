@@ -15,6 +15,9 @@ is there, else %APPDATA%/livery. Start from packs.example.json.
     livery add NAME [KEY] [WORKSHOP_ID] pack from a Wallpaper Engine wallpaper
                                         (a Workshop id, or whatever is on the main monitor now)
     livery image NAME FILE [KEY]        pack from an image or a video file (PNG/JPG/MP4/WEBM...)
+    livery ascii NAME on|off|look=...   the pack's picture or video drawn in characters, live; settings:
+                                        size, color, chars... (livery ascii lists them all)
+    livery ascii new NAME tree|rain|spin [KEY]   a pack that is an ASCII animation
     livery bake NAME [SECONDS]          record a WE scene pack (40 s) and cut a seamless loop out of
                                         it, so it lives in the livery project too (no WE reloads); the
                                         listener does this by itself for new scenes
@@ -38,7 +41,8 @@ is there, else %APPDATA%/livery. Start from packs.example.json.
     livery screens main N               which display shows the packs' own wallpapers
     livery screens default SCREEN WHAT|none   what a screen shows when a pack doesn't say
     livery screens forget NAME | identify     drop a screen name / show each monitor's number
-    livery place PACK SCREEN WHAT|none  what a pack shows on a screen: a picture or video file, an
+    livery place PACK SCREEN WHAT|none  what a pack shows on a screen: a picture or video file,
+                                        anim:NAME (an ASCII animation: tree, rain, spin), an
                                         .html page, web:PATH (a web wallpaper inside livery's page),
                                         a Workshop id or link, or "termwall"; none = the screen's
                                         default. Warns when its colors clash with the palette
@@ -96,6 +100,7 @@ from liverylib.bake import *  # noqa: F401,F403
 from liverylib.manage import *  # noqa: F401,F403
 from liverylib.listener import *  # noqa: F401,F403
 from liverylib.auto import *  # noqa: F401,F403
+from liverylib.ascii import *  # noqa: F401,F403
 from liverylib.apps import cmd_apps, merge_block, darken, brighten, to_lab, from_lab, app_names, load_plugin
 from liverylib import config
 
@@ -619,6 +624,8 @@ def selftest() -> int:
         (Path(td) / "termwall.exe").write_text("", encoding="utf-8")
         check(termwall_cmd(Path(td)) == [str(Path(td) / "termwall.exe")], "termwall: the 3.x program wins")
 
+    selftest_ascii(theme, check, raises)
+
     from liverylib.screens import positions
     two =[{"n": 1, "rect": (2560, 0, 4480, 1080)}, {"n": 2, "rect": (0, 0, 2560, 1440)}]
     check(positions(two) == {1: "right", 2: "left"}, "monitor positions from the layout")
@@ -666,6 +673,129 @@ def selftest() -> int:
             check("engine" in str(e) and "we | lively | windows" in str(e), "settings.toml: a bad value is reported")
     print(f"selftest: {ok}/{ok + fail} OK")
     return 0 if fail == 0 else 1
+
+def selftest_ascii(theme: dict, check, raises) -> None:
+    """ASCII wallpapers without the picture: settings, what the page is told, the files it gets."""
+    import io
+    import re
+    import tempfile
+    import threading
+    import urllib.request
+    from contextlib import redirect_stdout
+    from liverylib import ascii as asc, page
+    js = ascii_js()
+
+    check(ascii_value("size", "8") == 8 and ascii_value("glow", "0.5") == 0.5 and ascii_value("chars", "braille") == "braille",
+          "ascii: values from the command line")
+    for k, v in (("size", "8.5"), ("size", 99), ("size", True), ("glow", "nan"), ("glow", "x"), ("chars", "emoji"), ("look", "full")):
+        raises(lambda: ascii_value(k, v), f"ascii: {k}={v} is refused")
+    for n, (d, _) in LOOKS.items():
+        check(all(ascii_value(k, v) == v for k, v in d.items()), f"ascii: look {n} is made of valid settings")
+    check(all(ascii_value(k, d) == d for k, (_, d, _) in ASCII_SETTINGS.items())
+          and all(ascii_value(k, d) == d for k, d in ANIM_DEFAULTS.items()), "ascii: the defaults are valid")
+
+    def pack(**kw):
+        return {"theme": theme, **kw}
+
+    def ok(p, **data):
+        return validate({"monitor": "Monitor0", "packs": {"x": p}, **data})
+    check(ok(pack(image="a.png", ascii={})) and ok(pack(image="a.png", ascii={"on": False, "size": 8}))
+          and ok(pack(anim="tree")) and ok(pack(image="a.png", screens={"display2": {"anim": "rain"}})), "ascii: packs with it are valid")
+    for bad in (pack(image="a.png", ascii={"size": 99}), pack(image="a.png", ascii=[]), pack(image="a.png", ascii={"on": 1}),
+                pack(anim="fireworks"), pack(anim="tree", image="a.png"), pack(image="a.png", screens={"display2": {"anim": "x"}})):
+        raises(lambda: ok(bad), f"ascii: refused: { {k: v for k, v in bad.items() if k != 'theme'} }")
+    raises(lambda: ok(pack(image="a.png"), screens={"side": {"display": 2, "default": {"anim": "x"}}}),
+           "ascii: a monitor's default animation is checked too")
+    check(pack_kind(pack(anim="tree")) == "anim" and page_media(pack(anim="tree")) and not source_missing(pack(anim="tree"))
+          and source_missing(pack(image="Z:/gone.png")), "ascii: an animation is a kind of its own, and no missing file")
+    check(resolve_content("anim:Tree", {}) == ("anim", "tree"), "ascii: anim:NAME for a monitor")
+    raises(lambda: resolve_content("anim:nope", {}), "ascii: an unknown animation is refused")
+
+    plain, on, off = pack(image="a.png"), pack(image="a.png", ascii={"size": 8}), pack(image="a.png", ascii={"on": False, "size": 8})
+    check(ascii_for(plain, "image", "a.png") is None and ascii_for(off, "image", "a.png") is None and ascii_tag(None) == "",
+          "ascii: off unless the pack says so")
+    look = ascii_for(on, "image", "a.png")
+    check(look["size"] == 8 and look["color"] == "picture" and look["colors"] == theme and ascii_for(on, "video", "v.webm") == look,
+          "ascii: the page gets every setting and the pack's colors")
+    check(ascii_for(on, "image", "a.png", own=False) is None and ascii_for(on, "web", "i.html") is None,
+          "ascii: a monitor's default picture and web wallpapers stay as they are")
+    check(ascii_for(plain, "anim", "tree")["anim"] == "tree" and ascii_for(plain, "anim", "tree")["size"] == ANIM_DEFAULTS["size"],
+          "ascii: an animation needs no settings")
+    other = {**on, "theme": {**theme, "accent": "#ff0000"}}
+    check(len({ascii_tag(ascii_for(p, "image", "a.png")) for p in (on, other, pack(image="a.png", ascii={"size": 9}))}) == 3,
+          "ascii: another setting or color is another version, so the page draws again")
+
+    # the JavaScript side has what the settings promise
+    sets = js[js.index("const CHARSETS"):js.index("const DEFAULTS")]
+    check(set(re.findall(r"^  (\w+): \{chars", sets, re.M)) == set(ASCII_SETTINGS["chars"][0]), "ascii: every character set is in ascii.js")
+    names = re.search(r"root\.LiveryScenes = \{(.*?)\};", js).group(1)
+    check({n.split(":")[0].strip() for n in names.split(",")} == set(ANIMATIONS), "ascii: every animation is in ascii_scenes.js")
+    check(all(is_hex(c) for n in ANIMATIONS for c in scene_theme(n).values())
+          and all(ok(pack(anim=n) | {"theme": scene_theme(n)}) for n in ANIMATIONS), "ascii: an animation's colors make a palette")
+
+    saved = config.CURRENT, asc.PACKS, page.load_packs
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        img = td / "a.png"
+        img.write_bytes(b"png")
+        packs = {"plain": pack(image=str(img)), "chars": pack(image=str(img), ascii={}), "xmas": pack(anim="tree"),
+                 "mixed": pack(image=str(img), ascii={}, screens={"side": {"anim": "rain"}})}
+        data = {"monitor": "Monitor0", "screens": {"main": 1, "side": {"display": 2, "default": {"image": str(img)}}}, "packs": packs}
+        config.CURRENT = td / "current.json"
+        try:
+            page.load_packs = lambda *a: data
+            f = install_page(td / "page")
+            check((f.parent / "ascii.js").read_text(encoding="utf-8") == js and 'src="ascii.js"' in f.read_text(encoding="utf-8"),
+                  "ascii: the page's folder has ascii.js")
+            httpd = serve_media(port=0, token="tok")
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+
+            def state(name, screen="main"):
+                write_current(name, packs[name])
+                return json.loads(urllib.request.urlopen(
+                    f"http://127.0.0.1:{httpd.server_address[1]}/state?screen={screen}&t=tok").read())
+            a, b, c, d = state("plain"), state("chars"), state("xmas"), state("mixed", "side")
+            check(a["ascii"] is None and "~" not in a["version"], "ascii: a plain pack's state is what it always was")
+            check(b["ascii"]["color"] == "picture" and b["version"].startswith(a["version"].replace("plain", "chars") + "~"),
+                  "ascii: state says how to draw it")
+            check(c["kind"] == "anim" and c["media"] is None and c["ascii"]["anim"] == "tree", "ascii: state of an animation")
+            check(d["kind"] == "anim" and d["ascii"]["anim"] == "rain", "ascii: an animation on the other monitor")
+            check(state("chars", "side")["ascii"] is None, "ascii: the other monitor's default picture stays a picture")
+            pre = {p["version"]: p.get("ascii") for p in a["preload"]}
+            check(pre.get(b["version"]) == b["ascii"] and a["version"] in pre and pre[a["version"]] is None,
+                  "ascii: the page draws ahead under the version the switch will name")
+            check(image_for_version(b["version"], "main") == str(img) and image_for_version(b["version"] + "0", "main") is None,
+                  "ascii: the picture is served for exactly that version")
+            httpd.shutdown()
+        finally:
+            config.CURRENT, asc.PACKS, page.load_packs = saved
+
+        # the command, on a setup of its own
+        pj = td / "packs.json"
+        save_json(pj, {"monitor": "Monitor0", "engine": "windows", "packs": {"a": pack(image=str(img))}})
+        keep = asc.load_packs, asc.PACKS
+        asc.load_packs, asc.PACKS = (lambda path=pj: load_packs(path)), pj
+        config.CURRENT = td / "none.json"
+        out = io.StringIO()
+        try:
+            def run(*args):
+                with redirect_stdout(out):
+                    cmd_ascii(list(args))
+                return load_packs(pj)["packs"]["a"].get("ascii")
+            check(run("a", "on") == {} and run("a", "size=8", "glow=0.5") == {"size": 8, "glow": 0.5}, "ascii: on, then settings")
+            check(run("a", "off") == {"size": 8, "glow": 0.5, "on": False} and run("a", "on") == {"size": 8, "glow": 0.5},
+                  "ascii: off keeps the settings for the next time")
+            check(run("a", "look=single", "size=14")["size"] == 14 and run("a", "look=full") == {}, "ascii: a look replaces them, then changes apply")
+            check("windows engine shows the plain picture" in out.getvalue(), "ascii: the windows engine can't, and it says so")
+            try:
+                run("a", "size=1")
+                check(False, "ascii: a bad value changes nothing")
+            except SystemExit as e:
+                check("6 to 40" in str(e) and run("a", "on") == {}, "ascii: a bad value changes nothing")
+        finally:
+            asc.load_packs, asc.PACKS = keep
+            config.CURRENT = saved[0]
+
 
 def main(argv: list[str]) -> int:
     for stream in (sys.stdout, sys.stderr):
@@ -751,6 +881,8 @@ def main(argv: list[str]) -> int:
         cmd_restart(rest)
     elif cmd == "termwall":
         cmd_termwall(rest)
+    elif cmd == "ascii":
+        cmd_ascii(rest)
     elif cmd == "leds":
         cmd_leds(rest)
     elif cmd == "mute":

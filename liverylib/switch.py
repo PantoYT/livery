@@ -11,6 +11,8 @@ from pathlib import Path
 from . import config
 from .config import *  # noqa: F401,F403
 from .page import *  # noqa: F401,F403
+from .ascii import ascii_on
+from .screens import PAGE_KINDS
 
 
 LED_BUILTIN = ("openrgb", "wled")
@@ -218,7 +220,7 @@ def cover(pack: dict, entry: dict | None = None, display: int | None = None) -> 
     try:
         import winwall
         entry = entry if entry is not None else pack
-        img = entry.get("image")
+        img = entry.get("image") if not ascii_on(pack) else None  # the plain picture would flash before its characters
         poster = poster_path(entry["wallpaper"]) if not img and entry.get("wallpaper") else None
         if img:
             path = img
@@ -399,14 +401,16 @@ def lively_command(exe: Path, file: str, monitor: int) -> list[str]:
 
 def lively_info(title: str, file: str, absolute: bool) -> dict:
     return {"AppVersion": "1.0.0.0", "Title": title, "Desc": "livery", "Author": "livery", "License": "",
-            "Contact": "https://github.com/PantoYT/livery", "Type": 1, "FileName": file, "Arguments": None,
+            "Contact": "https://github.com/PantoYT/livery", "Type": 1, "FileName": file,
+            # livery's own page is told when Lively pauses it (ASCII animations stop working then)
+            "Arguments": None if absolute else "--pause-event true",
             "IsAbsolutePath": absolute}
 
 
 def lively_folder(screen: str, kind: str, path: str, real_lib: Path) -> str:
     """Write the library folder for this screen's content; returns the folder's name."""
     import hashlib
-    if kind in ("image", "video", "web"):  # livery's own page, which swaps images, videos, web wallpapers
+    if kind in PAGE_KINDS:  # livery's own page, which swaps images, videos, web wallpapers, animations
         name = f"livery-{screen}"
         folder = real_lib / name
         install_page(folder, screen)
@@ -465,7 +469,7 @@ def lively_close(screen: str, scr: dict, data: dict) -> str:
 def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dict, dry_run: bool) -> str:
     """WE is called only when the project on that monitor changes: images and videos all live
     in the screen's one livery project, whose page swaps them."""
-    if kind in ("image", "video", "web"):
+    if kind in PAGE_KINDS:
         project_page = page_path() if screen == "main" else we_projects() / f"{PROJECT}-{screen}" / "index.html"
         wall = str(project_page if dry_run else ensure_project(screen=screen))
     else:
@@ -490,7 +494,7 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
         keep_muted()
         return f"WE reload ({note})"
     forget_shown(screen)  # an old "shown" of the same pack would lift the glass before WE reloads
-    if kind not in ("image", "video", "web"):
+    if kind not in PAGE_KINDS:
         # While WE swaps its window the Windows wallpaper shows through for a moment; a stale
         # picture there looked "drawn" to the watcher. A flat color is ignored as a loading frame.
         try:
@@ -506,7 +510,7 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
         data = load_packs()
     except (OSError, ValueError):
         data = {}
-    glass.fade(transition_of(pack, data)["ms"] if kind in ("image", "video", "web") else
+    glass.fade(transition_of(pack, data)["ms"] if kind in PAGE_KINDS else
                int(data.get("glass_fade_ms", 500)))
     return f"WE reload under glass ({waited})"
 
@@ -572,7 +576,7 @@ def settle(screen: str, kind: str, glass=None) -> str:
     videos, web); for a WE scene, until the glass sees it drawn underneath (the glass is
     excluded from screen capture), else after "scene_settle_ms"."""
     import time
-    if kind in ("image", "video", "web"):
+    if kind in PAGE_KINDS:
         try:
             want = (json.loads(config.CURRENT.read_text(encoding="utf-8")).get("screens") or {}).get(screen, {}).get("version")
         except (OSError, ValueError):
@@ -611,7 +615,8 @@ def settle(screen: str, kind: str, glass=None) -> str:
 
 def show_windows(scr: dict, kind: str, path: str, dry_run: bool) -> str:
     if kind != "image":
-        return f"the windows engine shows images only — a {kind} needs lively or we (livery engine lively)"
+        return (f"the windows engine shows images only — {'an animation' if kind == 'anim' else 'a ' + kind} "
+                "needs lively or we (livery engine lively)")
     if dry_run:
         return f"Windows wallpaper on display {scr['n']}: {path}"
     set_windows_wallpaper(path, scr["n"])

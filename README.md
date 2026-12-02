@@ -6,7 +6,7 @@ whatever follows the palette:
 
 | what | how |
 |---|---|
-| every monitor | a picture, a video, a web page or a Wallpaper Engine project, per monitor |
+| every monitor | a picture, a video, a web page or a Wallpaper Engine project, per monitor; pictures and videos [in ASCII](#ascii) if you like |
 | apps | Discord (Vencord), Spotify (Spicetify), Vivaldi, Firefox, Chrome: their own look, only the colors move |
 | RGB in the case | [OpenRGB](https://openrgb.org/): RAM, motherboard, fans, cooler |
 | LED strip | [WLED](https://kno.wled.ge/) |
@@ -108,6 +108,8 @@ livery image NAME FILE [KEY]            pack from an image (fitted to the monito
 livery bake NAME [SECONDS]              record a WE scene into a seamless loop (no WE reloads)
 livery unbake NAME                      let WE play the scene again
 livery poster NAME                      re-grab a scene's poster (shown while WE loads)
+livery ascii NAME on|off|look=...       the pack's picture or video drawn in characters (see ASCII)
+livery ascii new NAME tree|rain|spin    a pack that is an ASCII animation
 livery transition NAME|all STYLE [MS]   fade, blur, zoom, slide or none
 livery at [HH:MM PACK|off|clear]        daily schedule, e.g. livery at 07:30 sunset
 livery shuffle [MIN [POOL]|off]         random pack now / every MIN minutes (keys, all, stash, a,b)
@@ -115,7 +117,7 @@ livery boot [last|random|PACK]          the pack at logon
 livery engine [we|lively|windows]       who shows wallpapers (see Engines)
 livery engine PACK we|lively|default    one pack's own engine
 livery screens [name NAME N]            monitors, their names, every engine's number
-livery place PACK SCREEN WHAT|none      what a pack shows on a monitor: a file, a Workshop id, termwall
+livery place PACK SCREEN WHAT|none      what a pack shows on a monitor: a file, a Workshop id, anim:tree, termwall
 livery key NAME KEY|none                move to a hotkey slot, or to the stash
 livery color NAME accent=#rrggbb        fix one color (bg/faint/dim/text/secondary/accent, led)
 livery remove NAME                      delete for good
@@ -207,6 +209,49 @@ single color.
 ```
 python palette.py IMAGE --compare bg=#171717 accent=#b5f4e7   # proposal + diff vs reference
 ```
+
+## ASCII
+
+A pack's own picture or video can be drawn in characters, live, by livery's page (engines `we`
+and `lively`; the `windows` engine shows the plain picture). Off until you ask for it:
+
+```
+livery ascii sunset on                  the picture as small characters in its own colors
+livery ascii sunset size=8              smaller: from a distance it is simply the picture
+livery ascii sunset look=single         one color, the pack's accent, on near black
+livery ascii sunset off                 the plain picture again; the settings stay
+livery ascii                            every look, setting and animation, with what it takes
+```
+
+In the board: `s` on a pack. A change shows at once when the pack is on screen. Looks are
+starting points (`full`, `cutout`: its own colors on near black without a flat background,
+`single`); the settings are the characters (`classic`, `lines`, `braille`, `blocks`, `binary`),
+their size, where the color comes from, how much of it shows between them, contrast, glow,
+scanlines and the background. They are saved with the pack (`"ascii": {"size": 8}`).
+
+**How it picks characters.** Brightness alone turns a face into mush. Each character is compared
+by shape: the picture is sampled at 12 points per cell, and the glyph whose own light is
+distributed most like that wins, so `/`, `\`, `|` and `_` land on contours by themselves. In the
+picture's own colors each cell is then balanced: the character is made brighter by what the gaps
+around it take away, so the whole keeps the picture's brightness.
+
+**Animations** are characters from the start, drawn by a small program and not converted from a
+video: `livery ascii new xmas tree F18` makes a pack of one, `livery place PACK SCREEN anim:rain`
+puts one on a monitor. `color=picture` (the default of `ascii new`) is the animation's own colors,
+`color=palette` the pack's, `color=accent` one.
+
+![the animations: tree, rain, spin](docs/ascii.jpg)
+
+| name | what |
+|---|---|
+| `tree` | a Christmas tree turning in falling snow, with lights and presents |
+| `rain` | rain over a city at night: windows, neon, cars, a wet street, now and then lightning |
+| `spin` | a solid turning in space that becomes another one: a knot, a cube, a wavy sphere |
+
+**What it costs.** A picture is drawn once, ahead of the switch, and then costs nothing. Measured
+at 2560x1440 on an RTX 3060: a video takes about 1.4 ms per frame at 30 fps, an animation up to
+3.3 ms at 24 fps, and nothing while a window covers the monitor (Wallpaper Engine and Lively tell
+the page).
 
 ## termwall
 

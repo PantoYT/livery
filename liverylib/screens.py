@@ -19,8 +19,9 @@ the main screen; "screens" in a pack puts things on the others:
     "screens": {"side": {"page": "E:/termwall/index.html"}, "third": {"image": "C:/x.png"}}
 
 Content kinds: image, video, web (a Workshop web wallpaper's index.html, shown in an iframe
-inside livery's page — instant like images), wallpaper (a WE project, played by WE), page
-(an HTML wallpaper the engine opens itself — termwall; a WE project in WE). A screen a pack doesn't mention is left alone.
+inside livery's page — instant like images), anim (an ASCII animation the page draws: see ascii.py),
+wallpaper (a WE project, played by WE), page (an HTML wallpaper the engine opens itself — termwall;
+a WE project in WE). A screen a pack doesn't mention is left alone.
 """
 
 from __future__ import annotations
@@ -28,8 +29,8 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 
-KINDS = ("image", "video", "web", "wallpaper", "page")
-PAGE_KINDS = ("image", "video", "web")  # shown inside livery's own page: switching needs no reload
+KINDS = ("image", "video", "web", "anim", "wallpaper", "page")
+PAGE_KINDS = ("image", "video", "web", "anim")  # shown inside livery's own page: switching needs no reload
 
 
 def displays() -> list[dict]:
@@ -107,13 +108,21 @@ def pack_screens(pack: dict, data: dict) -> dict[str, dict]:
 def shown(entry: dict) -> tuple[str, str] | None:
     """(kind, path) a screen actually shows: a baked scene has "video" plus its source
     "wallpaper" — the video wins; a plain WE project is shown as itself."""
-    for k in ("image", "video", "web", "page", "wallpaper"):
+    for k in ("image", "video", "web", "anim", "page", "wallpaper"):
         if entry.get(k):
             return k, entry[k]
     return None
 
 
 def validate_screens(pack_name: str, pack: dict, data: dict) -> None:
+    from .ascii import ANIMATIONS
+
+    def anim_ok(where: str, entry) -> None:
+        a = entry.get("anim") if isinstance(entry, dict) else None
+        if a is not None and a not in ANIMATIONS:
+            raise ValueError(f'{where}: "anim" is one of: {", ".join(ANIMATIONS)}')
+
+    anim_ok(pack_name, pack)
     names = set(screen_map(data)) | {f"display{n}" for n in range(1, 17)}
     for name, entry in (pack.get("screens") or {}).items():
         if name not in names:
@@ -122,6 +131,7 @@ def validate_screens(pack_name: str, pack: dict, data: dict) -> None:
             continue
         if not isinstance(entry, dict) or not any(entry.get(k) for k in KINDS):
             raise ValueError(f'{pack_name}: screen {name!r} needs one of {", ".join(KINDS)}')
+        anim_ok(f"{pack_name}, screen {name!r}", entry)
     for name, v in (data.get("screens") or {}).items():
         n = v.get("display") if isinstance(v, dict) else v
         if not isinstance(n, int) or n < 1:
@@ -129,6 +139,7 @@ def validate_screens(pack_name: str, pack: dict, data: dict) -> None:
         d = v.get("default") if isinstance(v, dict) else None
         if d is not None and not (isinstance(d, str) or isinstance(d, dict) and any(d.get(k) for k in KINDS)):
             raise ValueError(f'"screens": {name!r} "default" needs one of {", ".join(KINDS)}')
+        anim_ok(f'"screens": {name!r} "default"', d)
 
 
 def rect_of(n: int, work: bool = False) -> tuple[int, int, int, int] | None:

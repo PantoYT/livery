@@ -277,10 +277,12 @@ def validate(data: dict) -> dict:
         if bad:
             raise ValueError(f"{name}: missing or invalid color: {', '.join(bad)}")
         img, vid, we, pg = bool(p.get("image")), bool(p.get("video")), bool(p.get("wallpaper")), bool(p.get("page"))
-        web = bool(p.get("web"))
-        if sum((img, vid or we, pg, web)) > 1 or not (img or vid or we or pg or web or p.get("screens")):
-            raise ValueError(f'{name}: a pack needs "image", "video" or "wallpaper" (the main screen) '
+        web, anim = bool(p.get("web")), bool(p.get("anim"))
+        if sum((img, vid or we, pg, web, anim)) > 1 or not (img or vid or we or pg or web or anim or p.get("screens")):
+            raise ValueError(f'{name}: a pack needs "image", "video", "anim" or "wallpaper" (the main screen) '
                              'or "screens" (a baked scene has "video" plus its source "wallpaper")')
+        from .ascii import check_ascii
+        check_ascii(name, p)
         from .screens import validate_screens
         validate_screens(name, p, data)
         t = p.get("transition")
@@ -557,20 +559,23 @@ def page_path() -> Path:
     return we_projects() / PROJECT / "index.html"
 
 def page_media(pack: dict) -> str | None:
-    """The file the livery page shows for this pack (None = WE plays the pack itself)."""
-    return pack.get("image") or pack.get("video") or pack.get("web")
+    """What the livery page shows for this pack (None = WE plays the pack itself)."""
+    return pack.get("image") or pack.get("video") or pack.get("web") or pack.get("anim")
 
 def media_kind(path: str) -> str:
     return "video" if Path(path).suffix.lower() in VIDEO_EXTS else "image"
 
 def pack_kind(pack: dict) -> str:
-    """image · video · baked (a WE scene recorded into a loop) · scene (played by WE)."""
+    """image · video · baked (a WE scene recorded into a loop) · scene (played by WE) · anim
+    (an ASCII animation) · web · screens (nothing on the main screen)."""
     if pack.get("image"):
         return "image"
     if pack.get("video"):
         return "baked" if pack.get("wallpaper") else "video"
     if pack.get("web"):
         return "web"
+    if pack.get("anim"):
+        return "anim"
     if not pack.get("wallpaper") and pack.get("screens"):
         return "screens"  # nothing on the main screen, only on others
     return "scene"
@@ -586,7 +591,14 @@ def transition_of(pack: dict, data: dict | None = None) -> dict:
 
 
 def pack_source(pack: dict) -> str:
-    return pack.get("image") or pack.get("video") or pack.get("web") or pack.get("wallpaper") or pack.get("page") or ""
+    return (pack.get("image") or pack.get("video") or pack.get("web") or pack.get("wallpaper") or pack.get("page")
+            or pack.get("anim") or "")
+
+
+def source_missing(pack: dict) -> bool:
+    """The pack's file is gone (deleted, or unsubscribed in the Workshop)."""
+    src = pack_source(pack)
+    return bool(src) and not pack.get("anim") and not os.path.exists(src)
 
 LED_ROLES = ("accent", "secondary", "text", "bg", "dim", "faint")
 

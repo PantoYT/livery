@@ -12,7 +12,9 @@ from . import config
 from .config import *  # noqa: F401,F403
 from .page import *  # noqa: F401,F403
 from .switch import *  # noqa: F401,F403
+from .ascii import ascii_on
 from .bake import BakeError, to_webm
+from .screens import KINDS
 
 
 def workshop_file(item: str) -> str:
@@ -373,8 +375,8 @@ def cmd_screens(args: list[str]) -> None:
 
 def resolve_content(spec: str, data: dict) -> tuple[str, str]:
     """What a screen should show, from whatever the user typed -> (kind, path): a picture or
-    video file, an .html page, `web:PATH` (a web wallpaper inside livery's page), a Workshop id
-    or link, a wallpaper folder, or the word "termwall". A video for Wallpaper Engine's page
+    video file, an .html page, `web:PATH` (a web wallpaper inside livery's page), `anim:NAME` (an
+    ASCII animation), a Workshop id or link, a wallpaper folder, or the word "termwall". A video for Wallpaper Engine's page
     is converted to VP9 once (its browser plays no H.264)."""
     s = spec.strip().strip('"').strip("'")
     if not s:
@@ -385,6 +387,12 @@ def resolve_content(spec: str, data: dict) -> tuple[str, str]:
             raise ValueError(f"termwall not found ({page}) — get it from github.com/PantoYT/termwall "
                              'and set "termwall" in packs.json, or run livery setup')
         return "page", page.as_posix()
+    if s.lower().startswith("anim:"):
+        from .ascii import ANIMATIONS
+        a = s[5:].strip().lower()
+        if a not in ANIMATIONS:
+            raise ValueError(f"no animation {a!r}; there are: {', '.join(ANIMATIONS)}")
+        return "anim", a
     if "id=" in s and "steam" in s.lower():  # a pasted Workshop link
         s = s.split("id=", 1)[1].split("&", 1)[0]
     web = s.lower().startswith("web:")
@@ -458,7 +466,7 @@ def place(name: str, screen: str, file: str | None) -> None:
         except ValueError as e:
             sys.exit(f"error: {e}")
         if screen == "main":
-            for k in ("image", "video", "web", "wallpaper", "page"):
+            for k in KINDS:
                 p.pop(k, None)
             p[kind] = path
         else:
@@ -546,6 +554,8 @@ def screen_pixels(kind: str, path: str) -> list | None:
     """Pixels to compute a palette from, for anything a screen can show: the image, a frame
     of the video, else the wallpaper folder's preview (Workshop scenes and web wallpapers)."""
     import palette
+    if kind == "anim":
+        return None  # no picture: an animation takes the pack's colors, not the other way round
     p = Path(path)
     try:
         if kind == "image":
@@ -681,10 +691,11 @@ def cmd_list() -> None:
 
     def row(n, p, key):
         t = p["theme"]
-        src = pack_source(p)
-        gone = "" if not src or os.path.exists(src) else "  file missing (unsubscribed?)"
-        kind = {"image": "img", "video": "vid", "baked": "bak", "scene": "we ", "screens": "scr", "web": "web"}[pack_kind(p)]
+        gone = "  file missing (unsubscribed?)" if source_missing(p) else ""
+        kind = {"image": "img", "video": "vid", "baked": "bak", "scene": "we ", "screens": "scr", "web": "web", "anim": "asc"}[pack_kind(p)]
         more = f"  +{', '.join(p['screens'])}" if p.get("screens") else ""
+        if ascii_on(p) and not p.get("anim"):
+            more += "  ascii"
         print(f"  {key:16} {kind} {n:12} {t['bg']} {t['accent']} {t['secondary']}{more}{gone}")
 
     by_key = {canonical(p["key"]): (n, p) for n, p in data["packs"].items() if p.get("key")}

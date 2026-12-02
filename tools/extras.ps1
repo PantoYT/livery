@@ -54,16 +54,31 @@ function Install-Ffmpeg {
     Say "ffmpeg: $($bin.FullName)"
 }
 
+function Start-Termwall($dest) {
+    # A silent first install leaves termwall's server to the next logon (its installer starts it only
+    # when somebody is watching), and until then the wallpaper has nothing to show.
+    $exe = Join-Path $dest 'termwallw.exe'
+    if (-not (Test-Path $exe) -or (Get-Process termwall, termwallw -ErrorAction SilentlyContinue)) { return }
+    Start-Process $exe -WorkingDirectory $dest
+    Say 'termwall: its stats server is running (from now on it starts at logon)'
+}
+
 function Install-Termwall {
-    # termwall's own installer: its Python, its stats server at logon, Wallpaper Engine / Lively links
+    # termwall's own installer (3.0 on: one compiled program, no Python): the program, its stats server
+    # at logon, Wallpaper Engine / Lively links. A 2.x install (termwall_api.py) is updated by it.
     $dest = Join-Path $env:LOCALAPPDATA 'Programs\termwall'
-    if (Test-Path (Join-Path $dest 'termwall_api.py')) { Say "termwall: already installed ($dest)"; return $true }
+    if (Test-Path (Join-Path $dest 'termwall.exe')) {
+        Say "termwall: already installed ($dest)"
+        Start-Termwall $dest
+        return $true
+    }
     $viaWinget = $false
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         winget show --id PantoYT.termwall -e --accept-source-agreements *> $null
         if ($LASTEXITCODE -eq 0) {
             Say 'termwall: installing with winget...'
-            winget install --id PantoYT.termwall -e --silent --accept-package-agreements --accept-source-agreements
+            # Out-Host: shown, and not mixed into what this function returns
+            winget install --id PantoYT.termwall -e --silent --accept-package-agreements --accept-source-agreements | Out-Host
             $viaWinget = $true
         }
     }
@@ -77,8 +92,9 @@ function Install-Termwall {
         # WaitForExit: Start-Process -Wait would also wait for the stats server it leaves running
         (Start-Process $exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru).WaitForExit()
     }
-    if (-not (Test-Path (Join-Path $dest 'termwall_api.py'))) { throw "termwall did not land in $dest" }
+    if (-not (Test-Path (Join-Path $dest 'termwall.exe'))) { throw "termwall did not land in $dest" }
     Say "termwall: installed ($dest)"
+    Start-Termwall $dest
     return $true
 }
 

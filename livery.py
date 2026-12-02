@@ -53,9 +53,10 @@ is there, else %APPDATA%/livery. Start from packs.example.json.
     livery termwall [FOLDER|auto|off]   where termwall lives (it follows the palette); off = livery
                                         stops coloring it, termwall's own theme decides
     livery termwall look PACK|all layout=board bars=dots logo=match|arch [rotate=20] | none
+                                        termwall's look for one pack, or for all the others; your
+                                        own grid: layout=custom blocks=logo,clock/cpu:2,memory
     livery termwall style [KEY VALUE]   termwall's own settings: hide, clock, date, prompt,
                                         private, font, scale, effects (passed to termwall)
-                                        termwall's look for one pack, or for all the others
     livery leds [on|off NAME | wled HOST [BRI] | role NAME ROLE]   lights that follow the palette
     livery config                       open settings.toml: every global setting, with its choices
                                         in comments (packs stay in packs.json)
@@ -84,7 +85,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-if __name__ == "__main__" and sys.argv[1:2] == ["selftest"] and "LIVERY_HOME" not in os.environ:
+if __name__ == "__main__" and sys.argv[1:2] == ["selftest"] and not os.environ.get("LIVERY_HOME"):
     import tempfile  # the selftest never touches your real packs.json or state/
     os.environ["LIVERY_HOME"] = tempfile.mkdtemp(prefix="livery-selftest-")
 
@@ -601,6 +602,22 @@ def selftest() -> int:
     raises(lambda: validate({"monitor": "Monitor0", "packs": {"x": {"image": "a.png", "theme": theme,
                                                                   "termwall": {"logo": "../evil"}}}}),
            "termwall: a bad logo is refused")
+    check(termwall_blocks("logo, info,clock / cpu:2,memory;procs") == [["logo", "info", "clock"], ["cpu:2", "memory"], ["procs"]],
+          "termwall: blocks written like termwall --style takes them")
+    check(all(termwall_blocks(b) is None for b in ("", "cpu:9", "Cpu", "a/../b", "/".join("abcdefghi"), "a,b,c,d,e,f,g", 5))
+          and termwall_blocks([["cpu:1", "my-block"]]) == [["cpu", "my-block"]],
+          "termwall: blocks outside termwall's limits are refused, a block of your own passes")
+    grid = {"image": "a.png", "theme": theme, "termwall": {"layout": "custom", "blocks": [["logo"], ["cpu:2", "memory"]]}}
+    check(validate({"monitor": "Monitor0", "packs": {"x": grid}}) and termwall_body(grid)["style"] == grid["termwall"],
+          "termwall: a pack's own grid (layout custom) reaches theme.json")
+    raises(lambda: validate({"monitor": "Monitor0", "packs": {"x": {**grid, "termwall": {"blocks": "logo/cpu"}}}}),
+           "termwall: blocks in packs.json are rows of names")
+    with tempfile.TemporaryDirectory() as td:
+        check(termwall_cmd(Path(td)) is None and not has_termwall(Path(td)), "termwall: an empty folder is no termwall")
+        (Path(td) / "termwall_api.py").write_text("", encoding="utf-8")
+        check(termwall_cmd(Path(td)) == [sys.executable, str(Path(td) / "termwall_api.py")], "termwall: a 2.x install runs its script")
+        (Path(td) / "termwall.exe").write_text("", encoding="utf-8")
+        check(termwall_cmd(Path(td)) == [str(Path(td) / "termwall.exe")], "termwall: the 3.x program wins")
 
     from liverylib.screens import positions
     two =[{"n": 1, "rect": (2560, 0, 4480, 1080)}, {"n": 2, "rect": (0, 0, 2560, 1440)}]

@@ -39,8 +39,9 @@ WT_SETTINGS = Path(os.environ.get("LOCALAPPDATA", "")) / (
 
 THEME_KEYS = ("bg", "accent", "secondary", "text", "dim", "faint")
 
-# termwall's looks (its termwall_api.py STYLE_CHOICES): a pack's "termwall" picks one
-TERMWALL_LOOKS = {"layout": ("fetch", "board", "minimal", "htop", "portrait", "phone", "logo"),
+# The part of termwall's settings (termwall --style lists them all) a pack's "termwall" can set,
+# besides "logo" and "blocks" below. A termwall too old for a value keeps its own.
+TERMWALL_LOOKS = {"layout": ("fetch", "board", "minimal", "htop", "portrait", "phone", "logo", "custom"),
                   "bars": ("blocks", "shade", "dots", "line"),
                   "logo_colors": ("auto", "own", "palette"),  # own: the logo's own colors (a rainbow apple)
                   "theme": ("auto", "logo"),                   # logo: the whole screen in the logo's colors
@@ -51,6 +52,37 @@ def termwall_logo_ok(v) -> bool:
     """match (the distro nearest the wallpaper), auto, windows, tux, none or a distro id."""
     import re
     return isinstance(v, str) and bool(re.fullmatch(r"match|auto|windows|tux|none|[a-z0-9-]{1,30}", v))
+
+
+TERMWALL_BLOCKS = ("prompt", "logo", "info", "clock", "music", "sound", "swatches", "cpu", "cores", "gpu",
+                   "memory", "disks", "network", "procs")  # built in; [block.NAME] in termwall.toml adds your own
+
+
+def termwall_blocks(v) -> list[list[str]] | None:
+    """The grid of layout "custom" (termwall 3.1+): rows of block names, "cpu:2" = twice as wide.
+    Text is what termwall --style takes (logo,clock / cpu:2,memory). None = not a grid termwall
+    accepts: 1-8 rows of 1-6 names, widths 1-6. Any name passes, since it can be your own block."""
+    import re
+    if isinstance(v, str):
+        v = [[b.strip() for b in row.split(",") if b.strip()] for row in re.split(r"[/;]", v) if row.strip(" ,")]
+    if not isinstance(v, list) or not 1 <= len(v) <= 8:
+        return None
+    if not all(isinstance(r, list) and 1 <= len(r) <= 6 and
+               all(isinstance(b, str) and re.fullmatch(r"[a-z0-9-]{1,24}(:[1-6])?", b) for b in r) for r in v):
+        return None
+    return [[b.removesuffix(":1") for b in r] for r in v]
+
+
+def termwall_look_ok(look) -> bool:
+    """A pack's "termwall" object: every key known, every value one termwall takes."""
+    def one(k, v) -> bool:
+        if k == "logo":
+            return termwall_logo_ok(v)
+        if k == "blocks":
+            return isinstance(v, list) and termwall_blocks(v) is not None
+        return k in TERMWALL_LOOKS and v in TERMWALL_LOOKS[k]
+    return isinstance(look, dict) and all(one(k, v) for k, v in look.items())
+
 
 # ─── hotkeys ─────────────────────────────────────────────────────────────────
 #
@@ -256,13 +288,9 @@ def validate(data: dict) -> dict:
             raise ValueError(f'{name}: "transition" is {{"style": {"|".join(TRANSITIONS)}, "ms": 0–5000}}')
         if p.get("engine") is not None and p["engine"] not in ENGINES:
             raise ValueError(f'{name}: "engine" is one of {", ".join(ENGINES)}')
-        tw = p.get("termwall")
-        if tw is not None and (not isinstance(tw, dict) or any(
-                not (k == "logo" and termwall_logo_ok(v)) and (k not in TERMWALL_LOOKS or v not in TERMWALL_LOOKS[k])
-                for k, v in tw.items())):
-            raise ValueError(f'{name}: "termwall" is {{"layout": fetch|board|minimal|htop|portrait, '
-                             '"bars": blocks|shade|dots|line, "logo": match|auto|windows|tux|none|DISTRO, '
-                             '"logo_colors": auto|own|palette, "theme": auto|logo, "visualizer": off|bars|pulse|both}')
+        if p.get("termwall") is not None and not termwall_look_ok(p["termwall"]):
+            raise ValueError(f'{name}: "termwall" is {{' + ", ".join(f'"{k}": {"|".join(v)}' for k, v in TERMWALL_LOOKS.items())
+                             + ', "logo": match|auto|windows|tux|none|DISTRO, "blocks": [["logo", "clock"], ["cpu:2", "memory"]]}')
         if p.get("led") is not None and not is_hex(p["led"]):
             raise ValueError(f'{name}: "led" must be a #rrggbb color')
         if p.get("key"):

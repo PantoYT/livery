@@ -840,23 +840,32 @@ def cmd_termwall(args: list[str]) -> None:
 
 def termwall_look(args: list[str]) -> None:
     """livery termwall look PACK|all [layout=board] [bars=dots] [logo=match|arch|...] [logo_colors=own]
-    [theme=logo] [visualizer=bars|pulse|both] [rotate=20] | none
+    [theme=logo] [visualizer=bars|pulse|both] [layout=custom blocks=logo,clock/cpu:2,memory] [rotate=20] | none
     — one pack's own termwall look, or the look of every pack without one (termwall.json)."""
     if not args:
-        sys.exit("usage: livery termwall look PACK|all key=value ... (layout, bars, logo, logo_colors, theme, visualizer; rotate for all) | none")
+        sys.exit("usage: livery termwall look PACK|all key=value ... (layout, bars, logo, logo_colors, theme, visualizer, blocks; rotate for all) | none")
     data = load_packs()
     target, rest = args[0], args[1:]
+    if (i := next((i for i, a in enumerate(rest) if a.startswith("blocks=")), None)) is not None:
+        # "blocks=logo, clock / cpu" without quotes comes as several words: they are one value
+        j = next((j for j in range(i + 1, len(rest)) if "=" in rest[j] or rest[j] == "none"), len(rest))
+        rest = [*rest[:i], "".join(rest[i:j]), *rest[j:]]
     wants: dict = {}
     for a in rest:
         k, sep, v = a.partition("=")
         if a == "none":
             continue
-        if not sep or (k not in TERMWALL_LOOKS and k != "logo" and not (k == "rotate" and target == "all")):
-            sys.exit(f"error: {a!r} — use layout=..., bars=..., logo=..., logo_colors=..., theme=..., visualizer=...{' or rotate=MIN' if target == 'all' else ''}")
+        if not sep or (k not in TERMWALL_LOOKS and k not in ("logo", "blocks") and not (k == "rotate" and target == "all")):
+            sys.exit(f"error: {a!r} — use layout=..., bars=..., logo=..., logo_colors=..., theme=..., visualizer=..., blocks=...{' or rotate=MIN' if target == 'all' else ''}")
         if k == "logo":
             if not termwall_logo_ok(v):
                 sys.exit("error: logo is match (the distro nearest the wallpaper), auto, windows, tux, none or a distro id")
             wants[k] = v
+        elif k == "blocks":
+            wants[k] = termwall_blocks(v)
+            if wants[k] is None:
+                sys.exit("error: blocks is rows of blocks, a row / apart: logo,info,clock/cpu:2,memory (name:2 = twice as wide); "
+                         f"there are {', '.join(TERMWALL_BLOCKS)} and your own [block.NAME] from termwall.toml")
         elif k == "rotate":
             if not v.isdigit() or int(v) > 1440:
                 sys.exit("error: rotate is minutes, 0-1440")
@@ -865,10 +874,13 @@ def termwall_look(args: list[str]) -> None:
             sys.exit(f"error: {k} is one of {', '.join(TERMWALL_LOOKS[k])}")
         else:
             wants[k] = v
+    if "blocks" in wants:
+        wants.setdefault("layout", "custom")  # the grid shows in that layout only
     if target == "all":  # termwall's own settings file, changed by termwall (it validates)
         logo = wants.pop("logo", None)
-        sets = [(k, "default") for k in (*TERMWALL_LOOKS, "rotate")] if "none" in rest else \
-            [(k, str(v)) for k, v in wants.items()]
+        own = termwall_settings()  # lists every setting this termwall knows; an older one lacks some
+        sets = [(k, "default") for k in (*TERMWALL_LOOKS, "blocks", "rotate") if k in own] if "none" in rest else \
+            [(k, "/".join(",".join(r) for r in v) if k == "blocks" else str(v)) for k, v in wants.items()]
         if logo == "match" or "none" in rest:  # matching runs in livery on every switch, not in termwall
             sets.append(("logo", "default"))
             data["termwall_logo"] = "match" if logo == "match" else None

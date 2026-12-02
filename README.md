@@ -126,7 +126,8 @@ livery hotkeys add COMBO | remove N     as many slots as you like
 livery hotkeys set N COMBO              any combo for slot N, e.g. ctrl+shift+f1
 livery screens main N | default SCREEN WHAT|none   the main monitor / a monitor's default
 livery leds [on|off NAME | wled HOST]   lights that follow the palette
-livery termwall [FOLDER|none]           where termwall lives
+livery termwall [FOLDER|auto|off]       where termwall lives; off = livery leaves its colors alone
+livery termwall look PACK|all ...       its layout, bars, logo, blocks, for one pack or the rest
 livery config [termwall]                open settings.toml (or termwall's termwall.toml) to edit
 livery check                            which line of settings.toml / packs.json is wrong
 livery mute [on|off]                    wallpaper sound in Wallpaper Engine / Lively
@@ -214,16 +215,24 @@ wallpaper for a second monitor; livery writes the palette into its `theme.json` 
 switch and it recolors within a second.
 
 **The easy way:** tick termwall in the installer, or answer `y` in `install.ps1` (`-Termwall`):
-it installs termwall with its own installer (winget, else its latest GitHub release), which
-starts the stats server at logon; livery then makes it the default of your second monitor.
+it installs termwall with its own installer (winget, else its latest GitHub release) and starts
+its stats server, which from then on starts at logon; livery then makes it the default of your
+second monitor. termwall 3 is one compiled program (`termwall.exe`, no Python); an older
+termwall 2 still works, and the installer updates it.
 By hand: install termwall, then `livery termwall on` (finds it) or `livery termwall
 C:/path/to/termwall`, and `livery screens default SCREEN termwall` (or tab 2 in the board,
 `d` on the monitor).
 
-**Its look per pack:** termwall has seven layouts (fetch, board, minimal, htop, portrait,
-phone, logo), several clocks, bar styles and effects. `livery termwall look PACK layout=minimal bars=dots` gives a pack its
-own; `livery termwall look all rotate=30` sets the rest (here: a different layout every
-30 minutes). In the board: `w` on a pack, or the settings tab.
+**Its look per pack:** termwall has eight layouts (fetch, board, minimal, htop, portrait,
+phone, logo, custom), several clocks, bar styles and effects. `livery termwall look PACK
+layout=minimal bars=dots` gives a pack its own; `livery termwall look all rotate=30` sets the
+rest (here: a different layout every 30 minutes). In the board: `w` on a pack, or the settings
+tab. `termwall settings` has every setting of termwall itself.
+
+**Your own grid per pack** (termwall 3.1+): `livery termwall look PACK
+blocks=logo,info,clock/cpu:2,memory/procs` is the layout `custom` with these rows of blocks
+(`cpu:2` = twice as wide). Blocks: prompt, logo, info, clock, music, sound, swatches, cpu,
+cores, gpu, memory, disks, network, procs, and your own `[block.NAME]` from `termwall.toml`.
 
 **A distro to match the wallpaper:** `livery termwall look PACK logo=match` (or `all
 logo=match` for every pack) shows the Linux distro whose colors sit nearest the wallpaper's:
@@ -371,7 +380,7 @@ Outside its own folders it changes only what you turn on, and `off` / uninstall 
 
 ## Roadmap
 
-- winget: `winget install PantoYT.livery` (termwall is going through review now);
+- winget: `winget install PantoYT.livery` (termwall is there already);
 - `livery image` still makes a pack for the main monitor only (other monitors: tab 2 /
   `livery place`);
 - **Linux: not planned.** livery's wallpapers live in Wallpaper Engine or Lively, and on Linux

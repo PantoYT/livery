@@ -1572,7 +1572,8 @@ class LiveryApp(App):
                                        ("minimal", "minimal: the clock and one line"),
                                        ("portrait", "portrait: for a monitor on its side"),
                                        ("phone", "phone: big gauges, for a phone"),
-                                       ("logo", "logo: the logo, as big as the screen")]),
+                                       ("logo", "logo: the logo, as big as the screen"),
+                                       ("custom", "custom: your own grid of blocks (termwall 3.1+)")]),
                  ("bars", "Bars", [(b, b) for b in livery.TERMWALL_LOOKS["bars"]]),
                  ("logo", "Logo", [("match", "match the wallpaper: the nearest distro's logo and colors"),
                                    ("auto", "this system's"), ("windows", "Windows"), ("arch", "Arch"),
@@ -1602,6 +1603,12 @@ class LiveryApp(App):
                     return
                 if v != "keep":
                     got.append(f"{key}={v}")
+                if v == "custom" and key == "layout":
+                    self.push_screen(Prompt("Rows of blocks, a row / apart (name:2 = twice as wide; empty = termwall's own grid): "
+                                            + ", ".join(livery.TERMWALL_BLOCKS) + ", or your own [block.NAME]",
+                                            "logo,info,clock / cpu:2,memory / procs", default="keep"),
+                                     lambda b: b and (got.append(f"blocks={b}") if b != "keep" else None, ask(i + 1)))
+                    return
                 ask(i + 1)
             self.push_screen(Choice(f"termwall for {who} — {title}:", opts + [("keep", "keep as it is")]), picked)
         ask(0)

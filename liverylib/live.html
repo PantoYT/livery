@@ -10,9 +10,15 @@ addEventListener("error", e => fetch("/log?screen=%SCREEN%&t=%TOKEN%&msg=" + enc
 <script>
 // A Wallpaper Engine scene in characters, while it plays (live.py). livery-live captures the
 // desktop as WE draws it and puts every frame into one of two shared buffers; this page draws the
-// newest one with ascii.js as it comes (no requestAnimationFrame: the window stays hidden until
-// the first frame is drawn, and a hidden page gets no animation frames). It tells livery-live to
-// show the window then, and to quit when the listener is gone (livery takes it away at a switch).
+// newest one with ascii.js as it comes (no requestAnimationFrame: the window is hidden until a
+// frame is drawn, and a hidden page gets no animation frames).
+//
+// The page decides when its window shows. While this screen is live and switch.py has let it
+// (/live-state: "go"), it asks for frames ("ready") and shows the window at the first one that is
+// not a flat color (WE between two wallpapers). Leaving the scene it goes on drawing until
+// switch.py takes the go away (the next picture is up under its glass); then it hides the window
+// and stops the capture ("hide"), but stays: the next time the scene comes back WebView2 is warm.
+// It asks livery-live to quit only when the listener is gone.
 "use strict";
 const SCREEN = "%SCREEN%", T = "screen=" + encodeURIComponent(SCREEN) + "&t=%TOKEN%";
 const W = Math.max(1, Math.round(innerWidth * devicePixelRatio)), H = Math.max(1, Math.round(innerHeight * devicePixelRatio));
@@ -21,26 +27,42 @@ canvas.width = W; canvas.height = H;
 const out = canvas.getContext("bitmaprenderer", {alpha: false});
 const engine = new LiveryAscii.Ascii(W, H), owner = {};
 const buffers = [];
+const tiny = new OffscreenCanvas(8, 8), tc = tiny.getContext("2d", {willReadFrequently: true});
 let fw = 0, fh = 0, src = null, sc = null;
-let look = null, version = "", survey = true, shown = false, newest = null, quitting = false;
+let look = null, version = "", survey = true, newest = null, quitting = false;
+let active = false, armed = 0, visible = false;
 const tell = m => window.ipc.postMessage(m);  // to livery-live (wry's window.ipc)
 const log = m => fetch("/log?" + T + "&msg=" + encodeURIComponent("live " + SCREEN + ": " + m)).catch(() => {});
 const quit = why => { if (!quitting) { quitting = true; log("quits: " + why); setTimeout(() => tell("quit"), 100); } };
 
+// a flat frame: WE has taken the old wallpaper away and not drawn the new one yet
+function flat(frame) {
+  tc.drawImage(frame, 0, 0, 8, 8);
+  const d = tc.getImageData(0, 0, 8, 8).data;
+  let lo = 255, hi = 0;
+  for (let i = 0; i < d.length; i += 4) { const v = d[i] + d[i + 1] + d[i + 2]; lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  return hi - lo < 36;
+}
+
 function draw(){
   const slot = newest; newest = null;
-  if (slot === null || !buffers[slot] || !look || quitting) return;
+  if (slot === null || !buffers[slot] || !look || !active || quitting) return;
   const frame = new VideoFrame(new Uint8Array(buffers[slot]), {format: "BGRA", codedWidth: fw, codedHeight: fh, timestamp: 0});
   try {
+    // waiting to show: not a flat frame, unless WE stays flat for 1.5 s (a scene that is one color)
+    if (armed && flat(frame) && performance.now() - armed < 1500) return;
     if (!src || src.width !== fw || src.height !== fh) { src = new OffscreenCanvas(fw, fh); sc = src.getContext("2d", {alpha: false}); }
     sc.drawImage(frame, 0, 0);
   } finally { frame.close(); }
-  // the picture's levels are measured once (and again after a change of settings): measuring
-  // them again and again made the scene jump now and then
+  // the picture's levels are measured once (and again after a change of settings or of scene):
+  // measuring them again and again made the scene jump now and then
   engine.load(src, fw, fh, survey, owner); survey = false;
   engine.render(look, true);
   out.transferFromImageBitmap(engine.bitmap());
-  if (!shown) { shown = true; tell("shown"); setTimeout(report, 150); log("first frame " + fw + "x" + fh); }
+  if (armed) {
+    log("shown after " + Math.round(performance.now() - armed) + " ms");
+    armed = 0; visible = true; tell("shown"); setTimeout(report, 100);
+  }
 }
 
 // the listener's glass over a switch lifts once this says the characters are on screen
@@ -56,14 +78,15 @@ chrome.webview.addEventListener("message", e => {
   try { draw(); } catch (err) { log("draw: " + String(err && err.message || err).slice(0, 150)); quit("can't draw"); }
 });
 
-// What this screen shows: long-polled, answered when it changes or after ~25 s
+// What this screen shows, and whether switch.py lets the characters on: long-polled, answered
+// when either changes or after ~25 s
 async function follow(){
   let failing = 0, seen = "";
   const pause = ms => new Promise(res => setTimeout(res, ms));
   while (!quitting) {
     let s;
     try {
-      const r = await fetch("/state?" + T + (seen ? "&wait=" + encodeURIComponent(seen) : ""), {cache: "no-store"});
+      const r = await fetch("/live-state?" + T + (seen ? "&wait=" + encodeURIComponent(seen) : ""), {cache: "no-store"});
       if (r.status === 403) return quit("the listener restarted (another token)");
       if (!r.ok) throw new Error("HTTP " + r.status);
       s = await r.json(); failing = 0;
@@ -72,17 +95,24 @@ async function follow(){
       await pause(2000);
       continue;
     }
-    seen = s.version || "";
-    // Another pack on this screen: go on drawing until livery takes this window away, right
-    // before the glass over that switch lifts (switch.drop_live). Quitting here bared the scene
-    // for as long as the switch took to get to the wallpaper.
-    if (s.kind !== "live" || !s.ascii) { if (!seen) await pause(2000); continue; }
-    if (s.version !== version) {
-      const first = !version;
-      look = s.ascii; version = s.version; survey = true;
-      if (first) { tell("ready"); log("ready, " + W + "x" + H); }   // the buffers and the capture come now
-      else if (shown) report();    // new settings: nothing to wait for
+    seen = s.key || "";
+    if (s.go && s.kind === "live" && s.ascii) {
+      if (s.version !== version) {
+        look = s.ascii; version = s.version; survey = true;
+        if (visible) report();  // new settings: nothing to wait for
+      }
+      if (!active) {  // the scene is on screen (again): frames, and the window at the first good one
+        active = true; armed = performance.now(); survey = true;
+        tell("ready");
+      }
+    } else if (s.go && active) {
+      // another pack is on its way here: the characters go on moving over WE's reload
+    } else if (active) {
+      // the next picture is up under switch.py's glass, which waits for the window to go
+      active = false; armed = 0; visible = false;
+      tell("hide");
     }
+    if (!seen) await pause(2000);
   }
 }
 follow();

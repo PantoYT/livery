@@ -11,7 +11,7 @@ from pathlib import Path
 from . import config
 from .config import *  # noqa: F401,F403
 from .ascii import ascii_for, ascii_js, ascii_tag
-from .live import live_look
+from .live import live_look, live_state, wait_live
 from .screens import PAGE_KINDS
 
 
@@ -773,6 +773,11 @@ def serve_media(port: int = LIVERY_PORT, token: str | None = None):
                 return
             if path == "/ascii.js":
                 self._send(200, ascii_js().encode(), "text/javascript; charset=utf-8")
+                return
+            if path == "/live-state":  # live.html: is the scene on, may its characters show
+                if q.get("wait", [""])[0]:
+                    wait_live(screen, q["wait"][0])
+                self._send(200, json.dumps(live_state(screen)).encode(), "application/json")
                 return
             if path == "/state" and q.get("wait", [""])[0]:
                 wait_change(screen, q["wait"][0], q.get("pv", [""])[0])

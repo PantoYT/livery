@@ -741,8 +741,12 @@ def selftest_live(theme: dict, check) -> None:
                   "live: the screen is live, with the settings to draw it")
             check(live.is_live("main") and live.drop_live("main") is None, "live: a live screen keeps its host")
             check(live.wanted() == set(), "live: no host before the switch lets it (WE draws the scene first)")
+            st0 = json.loads(get("/live-state?screen=main&t=tok")[1])
             live.let_live("main", scene)
             check(live.wanted() == {"main"}, "live: ... and one once it does")
+            st1 = json.loads(get("/live-state?screen=main&t=tok&wait=" + st0["key"])[1])
+            check(not st0["go"] and st1["go"] and st1["key"] != st0["key"] and st1["ascii"] == look,
+                  "live: the page is told at once when its characters may show")
             write_current("scene", {**on, "ascii": {"size": 9}})
             check(live.wanted() == {"main"}, "live: new settings need no new go")
             code, html = get("/live?screen=main&t=tok")
@@ -754,7 +758,10 @@ def selftest_live(theme: dict, check) -> None:
             write_current("plain", data["packs"]["plain"])
             check(not live.is_live("main") and "main" not in json.loads(config.CURRENT.read_text(encoding="utf-8"))["screens"],
                   "live: the same scene without characters is WE's own again")
+            check(json.loads(get("/live-state?screen=main&t=tok")[1])["go"],
+                  "live: leaving, the characters go on moving until the switch takes them away")
             live.drop_live("main")
+            check(not json.loads(get("/live-state?screen=main&t=tok")[1])["go"], "live: ... and when they must go")
             write_current("scene", on)
             check(live.wanted() == set(), "live: leaving takes the go back: coming back waits for WE again")
             httpd.shutdown()

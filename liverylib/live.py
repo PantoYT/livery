@@ -8,13 +8,16 @@ wallpaper and ASCII on:
 
     "wallpaper": "D:/.../431960/3344347988/scene.pkg", "ascii": {"size": 10}
 
-current.json then calls that screen "live". The listener keeps one livery-live per such screen
-(keep_live, twice a second), once switch.py has let it (let_live): entering a live scene, only
-after WE has drawn it under the glass, so the first characters are of the new scene and not of the
-wallpaper before it. switch.py takes the host away right before the glass over a switch lifts
-(drop_live): until then it goes on drawing, so the scene is never bared in between. The page asks
-it to quit when the listener is gone. Wallpaper Engine only: Lively and Windows show the scene, or
-its baked loop, as they are.
+current.json then calls that screen "live". switch.py lets the characters on (let_live) once WE
+has loaded the scene, so the first ones are of the new scene and not of the wallpaper before it;
+the listener starts a livery-live for that screen then (keep_live, twice a second), and its page
+shows the window at the first frame that is not WE's flat in-between. Leaving the scene, the
+characters go on moving over WE's reload; switch.py lays its glass (a still of them) over the
+screen once the new picture is up, and takes the characters away under it (drop_live). The host
+does not quit then: its page hides the window and stops the capture, and the next time the scene
+comes back it shows again in a fraction of a second instead of starting WebView2 anew. It quits
+when the listener is gone. Wallpaper Engine only: Lively and Windows show the scene, or its baked
+loop, as they are.
 
 "live_mask" in packs.json hides a rectangle of the desktop from the capture (monitor pixels,
 [x, y, w, h], false for none). The default, "auto", hides the "Evaluation copy" watermark that
@@ -39,7 +42,7 @@ from .config import *  # noqa: F401,F403
 EXE = "livery-live.exe"
 LIVE_STATE = STATE / "live.json"  # screen → {"pid", "rect"}: a command-line run reads it to stop one
 LIVE_GO = STATE / "live-go.json"  # screen → the scene switch.py has let a host draw (let_live)
-SETTLE_STOP = 10.0     # seconds after a switch before the listener stops a host itself (fallback)
+SETTLE_STOP = 10.0     # seconds after a switch before the listener stops a host that still shows (fallback)
 RETRY = (5, 30, 120)   # seconds before starting again after the 1st, 2nd, 3rd+ failure in a row
 CREATE_NO_WINDOW = 0x08000000
 
@@ -91,6 +94,36 @@ def _go() -> dict:
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+def live_state(screen: str) -> dict:
+    """What live.html is told: is this screen live, with which settings, and may the characters
+    show ("go"). switch.py lets them on once WE has the scene, and takes them away (drop_live) only
+    once the next picture is up: leaving the scene, current.json names the next pack seconds before
+    that (theme, lights and apps go first), and the characters go on moving meanwhile. "key"
+    changes when any of that does (the long poll waits on it)."""
+    e = live_entry(screen)
+    g = _go().get(screen)
+    go = bool(g) and (not e or g == e.get("media"))
+    return {"kind": e.get("kind"), "version": e.get("version"), "ascii": e.get("ascii"), "go": go,
+            "key": f"{e.get('version') or ''}|{int(go)}"}
+
+
+def wait_live(screen: str, seen: str, limit: float = 25.0) -> None:
+    """Hold live.html's request until live_state(screen)["key"] is no longer `seen` (both files
+    are watched by their modification time, every 15 ms)."""
+    end = time.monotonic() + limit
+    last = None
+    while time.monotonic() < end:
+        try:
+            m = (config.CURRENT.stat().st_mtime_ns, LIVE_GO.stat().st_mtime_ns if LIVE_GO.exists() else 0)
+        except OSError:
+            m = None
+        if m != last:
+            last = m
+            if live_state(screen)["key"] != seen:
+                return
+        time.sleep(0.015)
 
 
 def let_live(screen: str, media: str | None) -> None:
@@ -179,20 +212,56 @@ def stop_all() -> None:
         stop_live(screen)
 
 
+def window_of(pid) -> int | None:
+    """livery-live's window (process pid), or None."""
+    if not alive(pid):
+        return None
+    user32 = ctypes.windll.user32
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(hwnd, _):
+        p = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(p))
+        if p.value == pid:
+            cls = ctypes.create_unicode_buffer(32)
+            user32.GetClassNameW(wintypes.HWND(hwnd), cls, 32)
+            if cls.value == "liveryLive":
+                found.append(hwnd)
+                return False
+        return True
+
+    user32.EnumWindows(each, 0)
+    return found[0] if found else None
+
+
 def running(screen: str) -> bool:
-    """Is a host drawing on this screen (started by the listener, seen from any process)?"""
+    """Is there a host for this screen (showing or waiting hidden), seen from any process?"""
     return alive((_read().get(screen) or {}).get("pid"))
 
 
-def drop_live(screen: str) -> str | None:
-    """switch.py, right before the glass over a switch lifts: the host goes if this screen doesn't
-    show a live scene any more (else the glass would lift onto the old pack in characters)."""
+def showing(screen: str) -> bool:
+    """Are this screen's characters on screen now?"""
+    hwnd = window_of((_read().get(screen) or {}).get("pid"))
+    return bool(hwnd) and bool(ctypes.windll.user32.IsWindowVisible(wintypes.HWND(hwnd)))
+
+
+def drop_live(screen: str, wait: float = 1.0) -> str | None:
+    """switch.py, right before the glass over a switch lifts: the characters go if this screen
+    doesn't show a live scene any more (else the glass would lift onto the old pack in characters).
+    The host's page hides its window when the listener tells it (live_state, at once); one that
+    doesn't within `wait` seconds is stopped."""
     if is_live(screen):
         return None
     let_live(screen, None)  # coming back to the same scene later waits for WE again
     if screen not in _read() and screen not in _procs:
         return None
-    return "live host stopped" if stop_live(screen) else None
+    end = time.monotonic() + wait
+    while showing(screen):
+        if time.monotonic() > end:
+            return "live host stopped (it didn't hide)" if stop_live(screen) else None
+        time.sleep(0.02)
+    return "characters hidden" if running(screen) else None
 
 
 # ── where, and what it is started with ──────────────────────────────────────
@@ -292,10 +361,11 @@ def wanted() -> set[str]:
 
 def keep_live(token: str, log=print) -> None:
     """The listener's half, twice a second: a host for every screen current.json calls "live"
-    and switch.py has let draw that scene, and none for the others once a switch has had time to
-    settle (switch.py stops it earlier)."""
+    and switch.py has let draw that scene. A host of a screen that shows something else waits
+    hidden (its page hides it); one that still shows once a switch has had time to settle is
+    stopped."""
     try:
-        changed = config.CURRENT.stat().st_mtime
+        changed = max(config.CURRENT.stat().st_mtime, LIVE_GO.stat().st_mtime if LIVE_GO.exists() else 0.0)
     except OSError:
         changed = 0.0
     want = wanted()
@@ -306,7 +376,11 @@ def keep_live(token: str, log=print) -> None:
             if p is not None and p.poll() is not None and s not in have:
                 _procs.pop(s, None)  # taken away by switch.py in another process (the command line)
                 continue
-            if s not in want and time.time() - changed > SETTLE_STOP:
+            if s in want:
+                continue
+            # not live here now: the host waits hidden. One that ended goes off the books; one still
+            # showing its characters once a switch has had time to settle is stopped (a fallback)
+            if not alive((have.get(s) or {}).get("pid")) or time.time() - changed > SETTLE_STOP and showing(s):
                 stop_live(s)
     if not want:
         return

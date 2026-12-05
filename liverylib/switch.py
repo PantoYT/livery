@@ -12,7 +12,7 @@ from . import config
 from .config import *  # noqa: F401,F403
 from .page import *  # noqa: F401,F403
 from .ascii import ascii_on
-from .live import drop_live, let_live, live_entry, live_exe, running
+from .live import drop_live, let_live, live_entry, live_exe, running, showing
 from .screens import PAGE_KINDS
 
 
@@ -480,12 +480,18 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
     exe = we_exe()
     reload_page = not dry_run and take_rewritten(wall)  # the page changed (a new port): WE must reload it
     live = live_entry(screen) if kind == "wallpaper" and not dry_run else {}  # the scene in characters
+    chars = not dry_run and showing(screen)  # a scene in characters is on this screen now
     try:
         if same_path(we_current(exe.parent / "config.json").get(scr["we"], ""), wall) and not reload_page:
             if live:  # the scene is up already: the characters come over it as soon as they can
                 let_live(screen, live["media"])
                 return "no WE reload; live"
-            gone = None if dry_run else drop_live(screen)  # the same scene without characters
+            if dry_run:
+                return "no WE reload"
+            glass = open_glass(scr["n"]) if chars else None  # the same scene without characters: a crossfade
+            gone = drop_live(screen)
+            if glass is not None:
+                glass.fade(glass_ms())
             return "no WE reload" + (f"; {gone}" if gone else "")
     except (OSError, ValueError, RuntimeError, KeyError):
         pass  # can't read it — set it blindly
@@ -494,11 +500,27 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
         return "WE: " + subprocess.list2cmdline(cmd)
     if not exe.exists():
         return f"{exe} not found — set LIVERY_WE_EXE, or use another engine (livery engine lively|windows)"
-    # The poster: a still of the new wallpaper, or of its characters when it is drawn live. Without
-    # one of those the glass holds the old picture: a still of the bare scene would flash between.
+    if chars and kind in PAGE_KINDS:
+        # From a scene in characters to livery's page: the characters cover WE's reload and go on
+        # moving over it. Once the page has the new picture up, a still of them crossfades to it.
+        forget_shown(screen)
+        subprocess.run(cmd, check=False, timeout=30, creationflags=CREATE_NO_WINDOW)
+        keep_muted()
+        up = wait_shown(screen, 6.0)
+        glass = open_glass(scr["n"])
+        gone = drop_live(screen)
+        if glass is not None:
+            glass.fade(transition_of(pack, load_packs())["ms"])
+        return ("WE reload under the characters (" + (f"page up after {up:.1f} s" if up is not None else
+                "page didn't report in 6 s") + (f"; {gone}" if gone else "") + ")")
+    # The poster: a still of the new wallpaper, or of its characters when it is drawn live and its
+    # host has to start first (two seconds). With a host waiting hidden, or without a poster, the
+    # glass holds the old picture: the characters are there in a moment, and a still of the bare
+    # scene would flash between.
+    warm = bool(live) and running(screen)
     poster = (poster_path(path, live.get("ascii")) if live else poster_path(path)) if kind == "wallpaper" else None
-    glass = open_glass(scr["n"], poster if poster is not None and poster.exists() else None)
-    was = bool(live) and running(screen)  # from one live scene to another: the host stays and follows WE
+    glass = open_glass(scr["n"], poster if poster is not None and poster.exists() and not warm else None)
+    was = bool(live) and chars  # from one live scene to another: the characters stay and follow WE
     let_live(screen, live["media"] if was else None)
     if glass is None:  # no glass: the Windows wallpaper underneath hides WE's loading instead
         note = cover(pack, entry, scr["n"])
@@ -520,16 +542,19 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
             pass
     subprocess.run(cmd, check=False, timeout=30, creationflags=CREATE_NO_WINDOW)
     keep_muted()
-    waited = settle_live(screen, live, was, glass) if live else settle(screen, kind, glass)
+    waited = settle_live(screen, live, was, warm, glass) if live else settle(screen, kind, glass)
     if gone := drop_live(screen):  # before the glass lifts, or it would lift onto the old scene in characters
         waited += f"; {gone}"
-    try:
-        data = load_packs()
-    except (OSError, ValueError):
-        data = {}
-    glass.fade(transition_of(pack, data)["ms"] if kind in PAGE_KINDS else
-               int(data.get("glass_fade_ms", 500)))
+    glass.fade(transition_of(pack, load_packs())["ms"] if kind in PAGE_KINDS else glass_ms())
     return f"WE reload under glass ({waited})"
+
+
+def glass_ms() -> int:
+    """How long the glass takes to fade over a scene ("glass_fade_ms" in packs.json)."""
+    try:
+        return int(load_packs().get("glass_fade_ms", 500))
+    except (OSError, ValueError, TypeError):
+        return 500
 
 
 def set_mute(data: dict, on: bool) -> str:
@@ -607,31 +632,28 @@ def wait_shown(screen: str, limit: float, want: str | None = None) -> float | No
     return None
 
 
-def settle_live(screen: str, live: dict, was: bool, glass) -> str:
-    """The glass over a switch to a scene drawn in characters (live.py). From another live scene
-    the host stays and follows WE: the glass goes once the characters change under it. Else WE
-    draws the scene first, under the glass; only then the listener starts livery-live, so its first
-    characters are of this scene, and the glass goes when its page reports them."""
-    import winwall
-    try:
-        hidden = winwall.covered(glass.rect)  # windows over the monitor: nobody sees a scene drawn
-    except Exception:
-        hidden = False
+def settle_live(screen: str, live: dict, was: bool, warm: bool, glass) -> str:
+    """The glass over a switch to a scene drawn in characters (live.py), once WE has loaded it.
+    From another live scene the characters stay and follow WE: the glass goes once they change
+    under it. Else the characters are let on now (WE's command returns with the scene loaded): a
+    host waiting hidden shows them at its first frame that isn't WE's flat in-between, a new one
+    after WebView2 has started, and the glass goes when its page reports them."""
     if was:
-        if hidden:
-            return "covered by windows, no wait"
+        import winwall
+        try:
+            if winwall.covered(glass.rect):  # windows over the monitor: nobody sees it change
+                return "covered by windows, no wait"
+        except Exception:
+            pass
         seen = glass.wait_changed(timeout=8.0)
         return f"characters changed after {seen:.2f} s" if seen is not None else "characters not seen to change in 8 s"
-    if hidden:
-        note = "covered by windows"
-    else:
-        seen = glass.wait_changed(timeout=8.0)
-        note = f"scene seen after {seen:.2f} s" if seen is not None else "scene not seen in 8 s"
     let_live(screen, live["media"])
     if not live_exe():
-        return note + "; no livery-live.exe"
-    up = wait_shown(screen, 10.0, live.get("version"))  # WebView2 starting cold takes a while
-    return note + (f", characters up after {up:.1f} s" if up is not None else ", characters didn't report in 10 s")
+        return "no livery-live.exe"
+    limit = 4.0 if warm else 10.0  # WebView2 starting cold takes a while
+    up = wait_shown(screen, limit, live.get("version"))
+    return (f"characters up after {up:.1f} s" if up is not None else f"characters didn't report in {limit:.0f} s") + (
+        " (warm)" if warm else "")
 
 
 def settle(screen: str, kind: str, glass=None) -> str:

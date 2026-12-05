@@ -196,6 +196,27 @@ def poster_path(wallpaper: str, look: dict | None = None) -> Path:
     key = os.path.normcase(os.path.normpath(wallpaper)) + (f"\0live{ascii_tag(look)}" if look else "")
     return POSTERS / (hashlib.sha1(key.encode("utf-8")).hexdigest()[:16] + ".png")
 
+def page_poster_path(version: str) -> Path:
+    """A still of livery's page showing one pack's picture (its version: the pack, its file and
+    its look), grabbed once it has been on screen a while (the listener): a switch from a scene in
+    characters turns into it at once instead of waiting for WE to load the page."""
+    import hashlib
+    return POSTERS / (hashlib.sha1(("page\0" + version).encode("utf-8")).hexdigest()[:16] + ".png")
+
+
+def page_poster(screen: str) -> Path | None:
+    """The poster of what livery's page is about to show on this screen (current.json), if one
+    has been grabbed."""
+    try:
+        e = (json.loads(config.CURRENT.read_text(encoding="utf-8")).get("screens") or {}).get(screen) or {}
+    except (OSError, ValueError):
+        return None
+    if e.get("kind") not in PAGE_KINDS or not e.get("version"):
+        return None
+    p = page_poster_path(e["version"])
+    return p if p.exists() else None
+
+
 def capture_poster(pack: dict, to: Path | None = None) -> str:
     """Grab the live wallpaper on the main monitor as the pack's poster (or as `to`) — only when
     nothing covers that monitor and the frame is not a flat color (WE loading/paused/cover). The
@@ -501,18 +522,7 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
     if not exe.exists():
         return f"{exe} not found — set LIVERY_WE_EXE, or use another engine (livery engine lively|windows)"
     if chars and kind in PAGE_KINDS:
-        # From a scene in characters to livery's page: the characters cover WE's reload and go on
-        # moving over it. Once the page has the new picture up, a still of them crossfades to it.
-        forget_shown(screen)
-        subprocess.run(cmd, check=False, timeout=30, creationflags=CREATE_NO_WINDOW)
-        keep_muted()
-        up = wait_shown(screen, 6.0)
-        glass = open_glass(scr["n"])
-        gone = drop_live(screen)
-        if glass is not None:
-            glass.fade(transition_of(pack, load_packs())["ms"])
-        return ("WE reload under the characters (" + (f"page up after {up:.1f} s" if up is not None else
-                "page didn't report in 6 s") + (f"; {gone}" if gone else "") + ")")
+        return leave_live(screen, scr, cmd, transition_of(pack, load_packs())["ms"])
     # The poster: a still of the new wallpaper, or of its characters when it is drawn live and its
     # host has to start first (two seconds). With a host waiting hidden, or without a poster, the
     # glass holds the old picture: the characters are there in a moment, and a still of the bare
@@ -547,6 +557,39 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
         waited += f"; {gone}"
     glass.fade(transition_of(pack, load_packs())["ms"] if kind in PAGE_KINDS else glass_ms())
     return f"WE reload under glass ({waited})"
+
+
+def leave_live(screen: str, scr: dict, cmd: list, ms: int) -> str:
+    """From a scene in characters to livery's page, which WE has to load (about a second, and WE
+    drops the scene at once). With a poster of the next picture (page_poster) the moving
+    characters turn into it on the glass right away and WE reloads under it. Without one the
+    characters go on moving until WE drops the scene, hold their last frame of it, and once the
+    page has the new picture up, a still of them crossfades to it."""
+    import time
+    forget_shown(screen)
+    poster = page_poster(screen)
+    glass = open_glass(scr["n"], poster, ms) if poster is not None else None
+    if glass is not None and not glass.has_poster:  # grabbed at another resolution
+        glass.fade(0)
+        glass = None
+    if glass is not None:
+        gone = drop_live(screen)  # under the glass
+        subprocess.run(cmd, check=False, timeout=30, creationflags=CREATE_NO_WINDOW)
+        keep_muted()
+        up = wait_shown(screen, 6.0)
+        time.sleep(ms / 1000)  # the page fades its picture in, under the poster of it
+        glass.fade(glass_ms())
+        return ("WE reload under its poster (" + (f"page up after {up:.1f} s" if up is not None else
+                "page didn't report in 6 s") + (f"; {gone}" if gone else "") + ")")
+    subprocess.run(cmd, check=False, timeout=30, creationflags=CREATE_NO_WINDOW)
+    keep_muted()
+    up = wait_shown(screen, 6.0)
+    glass = open_glass(scr["n"])
+    gone = drop_live(screen)
+    if glass is not None:
+        glass.fade(ms)
+    return ("WE reload under the characters (" + (f"page up after {up:.1f} s" if up is not None else
+            "page didn't report in 6 s") + (f"; {gone}" if gone else "") + ")")
 
 
 def glass_ms() -> int:
@@ -585,10 +628,11 @@ def keep_muted() -> None:
         pass
 
 
-def open_glass(display: int, poster=None):
+def open_glass(display: int, poster=None, poster_ms: int | None = None):
     """A still of the monitor over the wallpaper layer while WE reloads (winwall.Glass), or
     None: no WE window there, "glass": false in packs.json, or anything going wrong. With the
-    new wallpaper's poster the still turns into it at once, and the live scene fades in later."""
+    new wallpaper's poster the still turns into it at once (in `poster_ms`), and the live scene
+    fades in later."""
     try:
         forced = os.environ.get("LIVERY_GLASS")  # "1"/"0" overrides packs.json for one run
         if forced == "0" or forced != "1" and load_packs().get("glass", True) is False:
@@ -598,7 +642,7 @@ def open_glass(display: int, poster=None):
         rect = rect_of(display)
         if rect is None:
             return None
-        g = winwall.Glass(rect, poster)
+        g = winwall.Glass(rect, poster, poster_ms)
         return g if g.open() else None
     except Exception:
         return None  # cosmetic — a switch never waits on it

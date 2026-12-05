@@ -115,7 +115,9 @@ screen. Check:
 whose wallpaper is a WE scene, then switch to it. Check:
 - the scene moves in characters, at its own pace; the taskbar on that monitor stays where it is;
 - a right-click on the desktop of that monitor opens the desktop menu (clicks go through);
-- switching away from it: the characters keep moving until the next picture fades in over them;
+- switching away from it: the characters keep moving for a moment, then hold still (never a grey
+  or black screen) until the next picture fades in; once that pack has been on screen for half a
+  minute with no window over it, switching to it from the scene goes straight into it;
 - switching back to it: the old picture holds for about a second, then the moving characters fade
   in; no still of the plain scene, and no flash of characters over the windows, in between;
 - while another pack is on, `livery-live.exe` is still in Task Manager (it waits hidden) and uses

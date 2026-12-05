@@ -285,10 +285,11 @@ class Glass:
     WM_APP_POSTER = 0x8002
     POSTER_MS = 250
 
-    def __init__(self, rect: tuple[int, int, int, int], poster=None):
+    def __init__(self, rect: tuple[int, int, int, int], poster=None, poster_ms: int | None = None):
         import threading
         self.rect = rect
         self.poster = poster
+        self.poster_ms = self.POSTER_MS if poster_ms is None else max(1, int(poster_ms))
         self.hwnd = None
         self.ready = threading.Event()
         self.done = threading.Event()
@@ -311,7 +312,7 @@ class Glass:
         threading.Thread(target=self._run, args=(host, w, h, bgra, art), daemon=True).start()
         up = self.ready.wait(3) and self.hwnd is not None
         if up and art is not None:
-            ctypes.windll.user32.PostMessageW(self.hwnd, self.WM_APP_POSTER, self.POSTER_MS, 0)
+            ctypes.windll.user32.PostMessageW(self.hwnd, self.WM_APP_POSTER, self.poster_ms, 0)
         return up
 
     @staticmethod

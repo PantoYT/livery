@@ -144,8 +144,29 @@ def listen() -> None:
         except BakeError as e:
             print(f"  {name}: bake skipped — {e}")
 
+    tried: dict[str, float] = {}
+
+    def page_poster_watch(d: dict, cur: str, p: dict, now: dict) -> None:
+        """A still of livery's page showing this pack, when WE shows the page and a scene in
+        characters could hand over to it (switch.leave_live): that switch then turns into it at
+        once instead of waiting for WE to load the page."""
+        from .ascii import ascii_on
+        if (p.get("engine") or engine_of(d)) != "we":
+            return
+        if not any(q.get("wallpaper") and ascii_on(q) for q in d["packs"].values()):
+            return
+        v = ((now.get("screens") or {}).get("main") or {}).get("version")
+        if not v or json.loads(SHOWN.read_text(encoding="utf-8")).get("main") != v:
+            return  # the page hasn't got this one up (yet)
+        to = page_poster_path(v)
+        if to.exists() or time.monotonic() - tried.get(str(to), -1e9) < 10:
+            return  # don't hammer while a window sits on the monitor
+        tried[str(to)] = time.monotonic()
+        note = capture_poster(p, to)
+        if note.startswith("poster"):
+            print(f"  {cur} (page): {note}")
+
     def poster_watch():
-        tried: dict[str, float] = {}
         while True:
             time.sleep(3)
             try:
@@ -154,10 +175,14 @@ def listen() -> None:
                 if time.time() - config.CURRENT.stat().st_mtime < POSTER_SETTLE:
                     continue  # current.json is rewritten on every switch (keys, CLI, board)
                 d = load_packs()
-                cur = json.loads(config.CURRENT.read_text(encoding="utf-8")).get("pack")
+                now = json.loads(config.CURRENT.read_text(encoding="utf-8"))
+                cur = now.get("pack")
                 p = d["packs"].get(cur, {})
                 wall = p.get("wallpaper")
-                if page_media(p) or not wall:
+                if page_media(p):
+                    page_poster_watch(d, cur, p, now)
+                    continue
+                if not wall:
                     continue
                 # drawn live in characters: a still of them, once the host's page has them up
                 from .live import live_entry

@@ -713,6 +713,21 @@ def selftest_live(theme: dict, check) -> None:
     check(len({poster_path(scene), poster_path(scene, look), poster_path(scene, {**look, "size": 9})}) == 3
           and poster_path(scene, look) == poster_path(scene.replace("/", "\\"), dict(look)),
           "live: the still of the characters has its own poster, kept by the settings")
+    from liverylib import switch as sw
+    check(len({sw.page_poster_path("pic:1~a"), sw.page_poster_path("pic:2~a"), poster_path("pic:1~a")}) == 3
+          and sw.page_poster_path("pic:1~a") == sw.page_poster_path("pic:1~a"),
+          "live: livery's page has a poster per version of a pack, apart from WE's")
+    with tempfile.TemporaryDirectory() as td:
+        td, kept = Path(td), (config.CURRENT, sw.POSTERS)
+        try:
+            config.CURRENT, sw.POSTERS = td / "current.json", td
+            config.CURRENT.write_text(json.dumps({"screens": {"main": {"kind": "image", "version": "pic:1"}}}), encoding="utf-8")
+            before = sw.page_poster("main")
+            sw.page_poster_path("pic:1").write_bytes(b"x")
+            check(before is None and sw.page_poster("main") == sw.page_poster_path("pic:1") and sw.page_poster("side") is None,
+                  "live: leaving the characters, the switch finds the poster of the picture coming next")
+        finally:
+            config.CURRENT, sw.POSTERS = kept
 
     saved = config.CURRENT, page.load_packs, live.LIVE_STATE, live.LIVE_GO, os.environ.get("LIVERY_LIVE_EXE")
     with tempfile.TemporaryDirectory() as td:

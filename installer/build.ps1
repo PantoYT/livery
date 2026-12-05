@@ -41,15 +41,17 @@ try {
 $release = Join-Path $build 'live-target\release'
 Copy-Item (Join-Path $release 'livery-live.exe') $stage
 if (rustc -vV | Select-String 'host: .*-gnu') {
-    $loader = Get-ChildItem $release -Filter 'WebView2Loader.dll' -Recurse | Select-Object -First 1
-    if (-not $loader) { throw 'WebView2Loader.dll not found for the GNU build' }
+    # webview2-com-sys unpacks it for arm64, x64 and x86: the first one found is ARM64's
+    $loader = Get-ChildItem $release -Filter 'WebView2Loader.dll' -Recurse | Where-Object { $_.Directory.Name -eq 'x64' } |
+        Select-Object -First 1
+    if (-not $loader) { throw 'WebView2Loader.dll (x64) not found for the GNU build' }
     Copy-Item $loader.FullName $stage
 }
-& (Join-Path $stage 'livery-live.exe') --version
-if ($LASTEXITCODE -ne 0) { throw 'livery-live --version failed' }
 # nothing it needs may be missing on a fresh Windows
 python (Join-Path $root 'tools\check_imports.py') (Join-Path $stage 'livery-live.exe')
 if ($LASTEXITCODE -ne 0) { throw 'livery-live needs a DLL that Windows does not have' }
+& (Join-Path $stage 'livery-live.exe') --version
+if ($LASTEXITCODE -ne 0) { throw 'livery-live --version failed' }
 
 foreach ($dev in '.github', 'installer', 'live', 'tools\check_imports.py', '.gitattributes', '.gitignore',
                  'install.ps1', 'livery-listen.vbs') {

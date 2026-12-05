@@ -61,9 +61,20 @@ def imports(path: Path) -> list[str]:
     return sorted(set(names))
 
 
+def machine(path: Path) -> int:
+    """The processor a Windows program or DLL is built for (0x8664 x64, 0xaa64 ARM64, 0x14c x86)."""
+    with open(path, "rb") as f:
+        head = f.read(4096)
+    pe = struct.unpack_from("<I", head, 0x3C)[0]
+    return struct.unpack_from("<H", head, pe + 4)[0]
+
+
 def foreign(path: Path) -> list[str]:
-    """The imports that are neither Windows' nor next to the program."""
-    beside = {p.name.lower() for p in path.parent.iterdir()}
+    """The imports that are neither Windows' nor next to the program. One next to it counts only
+    if it is built for the same processor: a loader for ARM64 beside an x64 program doesn't load
+    (0xC000007B), and a build can pick the wrong one of several."""
+    own = machine(path)
+    beside = {p.name.lower() for p in path.parent.iterdir() if p.suffix.lower() == ".dll" and machine(p) == own}
     return [n for n in imports(path) if n.removesuffix(".dll") not in WINDOWS and not n.startswith(WINDOWS_SETS) and n not in beside]
 
 
@@ -76,7 +87,7 @@ def main(argv: list[str]) -> int:
         path = Path(arg)
         missing = foreign(path)
         bad += bool(missing)
-        print(f"{path.name}: needs {', '.join(missing)}, which Windows doesn't have" if missing
+        print(f"{path.name}: needs {', '.join(missing)}, which Windows doesn't have (or not for its processor)" if missing
               else f"{path.name}: {len(imports(path))} DLLs, all of them part of Windows or next to it")
     return 1 if bad else 0
 

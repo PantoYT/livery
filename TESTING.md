@@ -111,6 +111,14 @@ screen. Check:
   maximized over it the GPU use in Task Manager drops;
 - `s`, off: the plain picture is back.
 
+**A Wallpaper Engine scene in characters** (engine `we` only): `livery ascii PACK on` on a pack
+whose wallpaper is a WE scene, then switch to it. Check:
+- the scene moves in characters, at its own pace; the taskbar on that monitor stays where it is;
+- a right-click on the desktop of that monitor opens the desktop menu (clicks go through);
+- switching to it and away from it: the old picture holds, then the new one fades in, and the
+  plain scene never shows between them;
+- with a window maximized over it the CPU use of `livery-live.exe` in Task Manager drops.
+
 ## 5. Report
 
 - Every point where you **stopped or guessed**.

@@ -6,7 +6,7 @@ whatever follows the palette:
 
 | what | how |
 |---|---|
-| every monitor | a picture, a video, a web page or a Wallpaper Engine project, per monitor; pictures and videos [in ASCII](#ascii) if you like |
+| every monitor | a picture, a video, a web page or a Wallpaper Engine project, per monitor; pictures, videos and Wallpaper Engine scenes [in ASCII](#ascii) if you like |
 | apps | Discord (Vencord), Spotify (Spicetify), Vivaldi, Firefox, Chrome: their own look, only the colors move |
 | RGB in the case | [OpenRGB](https://openrgb.org/): RAM, motherboard, fans, cooler |
 | LED strip | [WLED](https://kno.wled.ge/) |
@@ -108,7 +108,7 @@ livery image NAME FILE [KEY]            pack from an image (fitted to the monito
 livery bake NAME [SECONDS]              record a WE scene into a seamless loop (no WE reloads)
 livery unbake NAME                      let WE play the scene again
 livery poster NAME                      re-grab a scene's poster (shown while WE loads)
-livery ascii NAME on|off|look=...       the pack's picture or video drawn in characters (see ASCII)
+livery ascii NAME on|off|look=...       the pack's picture, video or WE scene drawn in characters (see ASCII)
 livery ascii new NAME tree|rain|spin    a pack that is an ASCII animation
 livery transition NAME|all STYLE [MS]   fade, blur, zoom, slide or none
 livery at [HH:MM PACK|off|clear]        daily schedule, e.g. livery at 07:30 sunset
@@ -213,7 +213,8 @@ python palette.py IMAGE --compare bg=#171717 accent=#b5f4e7   # proposal + diff 
 ## ASCII
 
 A pack's own picture or video can be drawn in characters, live, by livery's page (engines `we`
-and `lively`; the `windows` engine shows the plain picture). Off until you ask for it:
+and `lively`; the `windows` engine shows the plain picture), and so can a Wallpaper Engine scene
+while it plays ([below](#wallpaper-engine-scenes-in-characters)). Off until you ask for it:
 
 ```
 livery ascii sunset on                  the picture as small characters in its own colors
@@ -251,9 +252,33 @@ puts one on a monitor. `color=picture` (the default of `ascii new`) is the anima
 | `rain` | rain over a city at night: windows, neon, cars, a wet street, now and then lightning |
 | `spin` | a solid turning in space that becomes another one: a knot, a cube, a wavy sphere |
 
+### Wallpaper Engine scenes in characters
+
+With the `we` engine, `livery ascii PACK on` on a pack whose wallpaper is a WE scene draws the
+scene in characters while it plays, every frame, with its motion and effects. Wallpaper Engine
+plays the scene as always; `livery-live.exe` (comes with the installer) lays a window right above
+it on that monitor, below every app window and the taskbar, and draws what WE draws there. It sees
+the desktop window only, so no app windows and no mouse pointer get into the picture. Clicks go
+through it to the desktop. The listener starts it and keeps it running; a switch to another pack
+takes it away under the glass, and a switch to the scene shows the characters only once they are
+of the new scene, so the bare scene never shows in between.
+
+- **From source** it needs Rust: `cargo build --release` in `live\`, or point `LIVERY_LIVE_EXE`
+  at a build of your own. Without it the scene plays as it is, and the listener says so once.
+- **Desktop icons** on that monitor are part of what WE's window holds, so they show up in
+  characters too, and the real ones sit under the characters: still there to click, but blind.
+  Keep the scene on a monitor without icons, or hide them (right-click the desktop, View).
+- **Windows Insider builds** paint an "Evaluation copy" note in every monitor's corner. It is left
+  out of the characters (`"live_mask": "auto"` in packs.json); `[x, y, w, h]` in the monitor's
+  pixels leaves out a rectangle of your own, `false` nothing.
+- A baked loop (`livery bake`) wins over the scene, unless the pack says `"engine": "we"`.
+- When WE pauses its scene (an app maximized, depending on WE's own settings), the characters
+  stop with it.
+
 **What it costs.** A picture is drawn once, ahead of the switch, and then costs nothing. Measured
 at 2560x1440 on an RTX 3060: a video takes about 1.4 ms per frame at 30 fps, an animation up to
-3.3 ms at 24 fps, and nothing while a window covers the monitor.
+3.3 ms at 24 fps, and nothing while a window covers the monitor. A WE scene in characters costs
+about 40 % of one CPU core and 10 W more on the graphics card at 30 fps, on top of the scene.
 
 ## termwall
 

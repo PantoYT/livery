@@ -65,7 +65,7 @@ function draw(){
   // the picture's levels are measured once (and again after a change of settings or of scene):
   // measuring them again and again made the scene jump now and then
   engine.load(src, fw, fh, survey, owner); survey = false;
-  engine.render(look, true);
+  engine.render(look, true, performance.now() / 1000 % 3600);  // the time of its effect (fall)
   out.transferFromImageBitmap(engine.bitmap());
   if (armed) {
     log("shown after " + Math.round(performance.now() - armed) + " ms");

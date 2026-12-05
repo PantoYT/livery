@@ -848,6 +848,8 @@ def selftest_ascii(theme: dict, check, raises) -> None:
     # the JavaScript side has what the settings promise
     sets = js[js.index("const CHARSETS"):js.index("const DEFAULTS")]
     check(set(re.findall(r"^  (\w+): \{chars", sets, re.M)) == set(ASCII_SETTINGS["chars"][0]), "ascii: every character set is in ascii.js")
+    effects = re.search(r"const EFFECTS = \{(.*?)\};", js).group(1)
+    check({n.split(":")[0].strip() for n in effects.split(",")} == set(ASCII_SETTINGS["effect"][0]), "ascii: every effect is in ascii.js")
     names = re.search(r"root\.LiveryScenes = \{(.*?)\};", js).group(1)
     check({n.split(":")[0].strip() for n in names.split(",")} == set(ANIMATIONS), "ascii: every animation is in ascii_scenes.js")
     check(all(is_hex(c) for n in ANIMATIONS for c in scene_theme(n).values())

@@ -12,7 +12,8 @@
 "use strict";
 (function (root) {
 
-const FONT = '"Cascadia Mono","Cascadia Code",Consolas,"Lucida Console",monospace';
+// MS Gothic and Yu Gothic: the half-width katakana, which the monospace fonts don't have
+const FONT = '"Cascadia Mono","Cascadia Code",Consolas,"Lucida Console","MS Gothic","Yu Gothic",monospace';
 const range = (a, b) => Array.from({length: b - a + 1}, (_, i) => String.fromCharCode(a + i)).join("");
 
 // Character sets. grid = samples per character (columns, rows) the glyphs are compared on;
@@ -24,10 +25,17 @@ const CHARSETS = {
   blocks: {chars: " ░▒▓█▀▄▌▐▖▗▘▝▙▛▜▟▚▞", grid: [2, 4], shade: 0.15, draw: "block"},
   braille: {chars: Array.from({length: 256}, (_, i) => String.fromCharCode(0x2800 + i)).join(""), grid: [2, 4], shade: 0.3, draw: "braille"},
   binary: {chars: "01", grid: [1, 1], shade: 1},
+  kana: {chars: " " + range(0xFF66, 0xFF9D) + "0123456789:.=*+-<>|", grid: [3, 4], shade: 0.2},
 };
 
+// What moves on a picture that would otherwise stand still: frames a second it is drawn at (none:
+// a picture is drawn once). fall = streams of characters running down the screen.
+const EFFECTS = {none: 0, fall: 24};
+const FX_ID = {none: 0, fall: 1};
+
 // What a pack can set is in ascii.py; the rest was tuned on drawn and photographed wallpapers.
-const DEFAULTS = {chars: "classic", size: 10, color: "picture", ground: 0.4, contrast: 1, glow: 0, scanlines: 0, backdrop: "auto"};
+const DEFAULTS = {chars: "classic", size: 10, color: "picture", ground: 0.4, contrast: 1, glow: 0, scanlines: 0, backdrop: "auto",
+                  effect: "none", speed: 1};
 const TUNE = {
   local: 0.6,    // contrast against the wider surroundings
   lines: 0.6,    // contrast against the next samples: thin drawn lines survive
@@ -108,14 +116,26 @@ void main(){
   o = vec4((lift + (1.0 - lift) * t) * c.a);
 }`;
 
-// match: glyph index, brightness
+// match: glyph index, brightness, and the effect's light on the cell (0.5 = none)
 const F_MATCH = HEAD + `
-uniform sampler2D ink, shapes, prev; uniform ivec2 grid; uniform int count, mode; uniform float contrast, keep, weight, vary, reach, joined;
+uniform sampler2D ink, shapes, prev; uniform ivec2 grid; uniform int count, mode, fx; uniform float contrast, keep, weight, vary, reach, joined, time;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+// fall: a stream in about every second column, each with its own speed, length and gap; its light
+// on this cell (0..1), brightest at the head
+float fall(ivec2 cell, ivec2 size){
+  if (fx != 1) return 0.0;
+  vec2 c = vec2(cell), sz = vec2(size);
+  float lane = hash(vec2(c.x, 7.0)), speed = 9.0 + 14.0 * hash(vec2(c.x, 3.0)), len = 8.0 + 22.0 * hash(vec2(c.x, 5.0));
+  float span = sz.y + len, head = mod(time * speed + lane * span * 3.0, span * (1.6 + lane));
+  float d = head - (sz.y - 1.0 - c.y);  // rows from the stream's head, counted down the screen
+  return lane > 0.45 && d >= 0.0 && d < len ? pow(1.0 - d / len, 1.6) : 0.0;
+}
 void main(){
   ivec2 cell = ivec2(gl_FragCoord.xy), n = grid; float s[12]; float hi = 0.0, sum = 0.0; int k = n.x * n.y;
-  for (int i = 0; i < k; i++) {
-    s[i] = texelFetch(ink, cell * n + ivec2(i % n.x, i / n.x), 0).r; hi = max(hi, s[i]); sum += s[i];
+  float lit = fall(cell, textureSize(prev, 0));
+  for (int i = 0; i < k; i++) {  // a stream lights up what it runs over
+    s[i] = texelFetch(ink, cell * n + ivec2(i % n.x, i / n.x), 0).r; s[i] = min(1.0, s[i] * (1.0 + 0.9 * lit) + 0.25 * lit);
+    hi = max(hi, s[i]); sum += s[i];
   }
   float mean = sum / float(k); int best = 0;
   if (mode == 1) {             // braille: every dot decides for itself, against an ordered threshold
@@ -141,9 +161,12 @@ void main(){
       if (g == was) old = d;
       if (d < lo) { lo = d; best = g; }
     }
-    if (keep > 0.0 && old < lo + keep) best = was;   // video: a glyph stays until another is clearly better
+    // video: a glyph stays until another is clearly better (not one a stream left behind)
+    if (keep > 0.0 && old < lo + keep && texelFetch(prev, cell, 0).a < 0.51) best = was;
   }
-  o = vec4(float(best) / 255.0, mean, hi, 1);
+  // a stream is made of characters that keep changing
+  if (lit > 0.02) best = 1 + int(hash(vec2(cell) + floor(time * 18.0)) * float(count - 1)) % (count - 1);
+  o = vec4(float(best) / 255.0, mean, hi, lit * 0.5 + 0.5);
 }`;
 
 const F_DRAW = HEAD + LAB + `
@@ -155,6 +178,7 @@ void main(){
   ivec2 size = textureSize(cells, 0);
   if (c.x >= size.x || c.y >= size.y) { o = vec4(0); return; }
   vec4 m = texelFetch(cells, c, 0); int g = int(m.r * 255.0 + 0.5);
+  float lit = max(m.a * 2.0 - 1.0, 0.0);   // a stream of the fall effect: its characters go toward white
   if (mode == 2) {               // the picture's own colors, balanced so a cell gives the light of the picture there
     vec4 s = textureLod(matte, (vec2(c) + 0.5) / vec2(size), lod);
     float a = texelFetch(atlas, ivec2(g % cols, g / cols) * cell + q, 0).r, cov = max(texelFetch(shapes, ivec2(textureSize(shapes, 0).x - 1, g), 0).r, 0.04);
@@ -164,7 +188,8 @@ void main(){
     // the screen goes, and the rest goes back into the ground (bright areas would come out grey)
     float low = ground * ground, top = max(col.r, max(col.g, col.b)), up = min((1.0 - (1.0 - cov) * low) / cov, 1.0 / max(top, 1e-3));
     float back = clamp((1.0 - cov * up) / max(1.0 - cov, 1e-3), low, max(low, low * 1.9));
-    o = vec4(gamma(min(col * mix(back, up, a), 1.0)) * s.a, s.a); return;
+    vec3 shown = mix(col * mix(back, up, a), vec3(a) * max(top, 0.6) * 1.2, lit * 0.55);
+    o = vec4(gamma(min(shown, 1.0)) * s.a, s.a); return;
   }
   float a = texelFetch(atlas, ivec2(g % cols, g / cols) * cell + q, 0).r;
   if (mode == 3) { o = vec4(min(pal[int(m.b * 255.0 + 0.5) & 7] * m.g * a * 1.12, 1.0), a); return; }  // a scene says it all itself
@@ -176,6 +201,7 @@ void main(){
     col = ch < 0.035 ? text : hue(l.yz, la.yz) >= hue(l.yz, ls.yz) ? accent : secondary;  // the nearest hue; greys take the text color
   }
   col = mix(col, vec3(1), burn * smoothstep(0.8, 1.0, tone));  // the brightest characters burn a little
+  b = mix(b, 1.35, lit); col = mix(col, vec3(1), 0.4 * lit);
   o = vec4(min(col * b * a * 1.12, 1.0), a);
 }`;
 
@@ -232,7 +258,7 @@ class Ascii {
     const gl = this.gl = this.canvas.getContext("webgl2", {alpha: false, antialias: false, depth: false,
                                                            preserveDrawingBuffer: false, powerPreference: "low-power"});
     if (!gl) throw new Error("no WebGL2");
-    this.w = width; this.h = height; this.tex = {}; this.atlases = new Map();
+    this.w = width; this.h = height; this.tex = {}; this.atlases = new Map(); this.flips = {};
     this.prog = Object.fromEntries(Object.entries({matte: F_MATTE, ink: F_INK, match: F_MATCH, draw: F_DRAW,
                                                    blur: F_BLUR, finish: F_FINISH}).map(([k, f]) => [k, program(gl, f)]));
     gl.bindVertexArray(gl.createVertexArray());
@@ -376,8 +402,15 @@ class Ascii {
     this.fresh = other;
   }
 
-  render(opts, video = false) {
-    const o = {...DEFAULTS, ...opts}, gl = this.gl, A = this.atlas(o.chars, o.size), src = this.tex.src, L = this.look;
+  // The loaded picture in characters; time = where its effect is, in seconds
+  render(opts, video = false, time = 0) {
+    this.frame(this.prepare(opts, video ? "video" : "still", video), time);
+  }
+
+  // Everything that depends only on the picture, kept under key: a layer with an effect draws its
+  // frames from it without loading the picture again, and other pictures can be drawn in between.
+  prepare(opts, key = "still", video = false) {
+    const o = {...DEFAULTS, ...opts}, A = this.atlas(o.chars, o.size), src = this.tex.src, L = this.look;
     const cols = Math.ceil(this.w / A.cw), rows = Math.ceil(this.h / A.ch), [gx, gy] = A.grid;
     const full = o.color === "picture";
     const drop = L.flat && (o.backdrop === "drop" || o.backdrop === "auto" && !full);
@@ -385,18 +418,32 @@ class Ascii {
     const gw = cols * A.cw, gh = rows * A.ch, s = Math.max(this.w / src.w, this.h / src.h);
     const fit = [gw / s / src.w, gh / s / src.h, 0.5 - this.w / s / src.w / 2, 0.5 - this.h / s / src.h / 2];
     const sw = cols * gx, sh = rows * gy;
-    const matte = this.target("matte", sw, sh, {mip: true}), ink = this.target("ink", sw, sh, {r: true, nearest: true});
+    const matte = this.target("matte:" + key, sw, sh, {mip: true}), ink = this.target("ink:" + key, sw, sh, {r: true, nearest: true});
     this.run("matte", matte, {src, mask: this.tex.mask, fit, size: [sw, sh], drop: drop ? [...L.lab, 0.05] : [0, 0, 0, 0],
                               lod: Math.max(0, Math.log2(fit[0] * src.w / sw / 3))});
     const lv = full ? [0, 1, 1] : drop ? L.subject : L.all, c = Math.max(0.1, o.contrast), mid = (lv[0] + lv[1]) / 2, half = (lv[1] - lv[0]) / 2 / c;
     this.run("ink", ink, {matte, size: [sw, sh], level: [mid - half, mid + half, lv[2]], local: full ? 0 : TUNE.local, peak: full ? 0.65 : 0, lines: gx > 1 ? TUNE.lines : 0,
                           lift: full ? TUNE.fill : drop ? TUNE.lift : 0, big: Math.log2(gx * 8)});
-    const flip = this.flip = this.flip ? 0 : 1;
-    const cells = this.target("cells" + flip, cols, rows, {nearest: true}), prev = this.target("cells" + (1 - flip), cols, rows, {nearest: true});
-    this.run("match", cells, {ink, shapes: A.shapes, prev, grid: A.grid, count: A.count, contrast: TUNE.shape, weight: TUNE.weight, vary: full ? 0 : TUNE.vary, reach: TUNE.reach, joined: TUNE.joined,
-                              mode: o.chars === "braille" ? 1 : o.chars === "binary" ? 2 : 0, keep: video && !this.fresh ? TUNE.keep : 0});
+    const h = {key, o, A, cols, rows, matte, ink, full, lod: Math.log2(Math.max(gx, gy)), keep: video && !this.fresh};
     this.fresh = false;
-    this.paint(o, A, cells, matte, Math.log2(Math.max(gx, gy)));
+    return h;
+  }
+
+  // One frame of a prepared picture, its effect at `time` seconds
+  frame(h, time = 0) {
+    const {key, o, A, cols, rows, matte, ink, full} = h;
+    // this frame's grid of cells and the last one, per key (a video keeps a glyph that still fits)
+    const flip = this.flips[key] = this.flips[key] ? 0 : 1;
+    const cells = this.target(`cells:${key}:${flip}`, cols, rows, {nearest: true}), prev = this.target(`cells:${key}:${1 - flip}`, cols, rows, {nearest: true});
+    this.run("match", cells, {ink, shapes: A.shapes, prev, grid: A.grid, count: A.count, contrast: TUNE.shape, weight: TUNE.weight, vary: full ? 0 : TUNE.vary, reach: TUNE.reach, joined: TUNE.joined,
+                              fx: FX_ID[o.effect] || 0, time: time * o.speed, mode: o.chars === "braille" ? 1 : o.chars === "binary" ? 2 : 0, keep: h.keep ? TUNE.keep : 0});
+    this.paint(o, A, cells, matte, h.lod);
+  }
+
+  release(key) {  // a layer that is gone gives its textures back
+    delete this.flips[key];
+    for (const n of [`matte:${key}`, `ink:${key}`, `cells:${key}:0`, `cells:${key}:1`])
+      if (this.tex[n]) { this.gl.deleteTexture(this.tex[n].id); delete this.tex[n]; }
   }
 
   // the character grid → pixels, with glow
@@ -501,5 +548,5 @@ function brailleGlyph(c, i, x, y, w, h) {
   });
 }
 
-root.LiveryAscii = {Ascii, CHARSETS, DEFAULTS};
+root.LiveryAscii = {Ascii, CHARSETS, DEFAULTS, EFFECTS};
 })(typeof window === "undefined" ? globalThis : window);

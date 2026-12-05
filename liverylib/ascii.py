@@ -29,8 +29,9 @@ ANIMATIONS = {
 # setting → (what it takes, default, what it does). A tuple of words = one of them; (low, high) =
 # a number in between (whole when both ends are).
 ASCII_SETTINGS = {
-    "chars": (("classic", "lines", "braille", "blocks", "binary"), "classic",
-              "which characters: every letter and sign, only thin ones, braille dots, blocks, or 0 and 1"),
+    "chars": (("classic", "lines", "braille", "blocks", "kana", "binary"), "classic",
+              "which characters: every letter and sign, only thin ones, braille dots, blocks, half-width katakana"
+              " and digits, or 0 and 1"),
     "size": ((6, 40), 10, "height of a character in pixels: small reads as the picture, big as text"),
     "color": (("picture", "palette", "accent"), "picture",
               "the picture's own colors, the palette's (accent, secondary, text for greys), or the accent alone"),
@@ -40,6 +41,9 @@ ASCII_SETTINGS = {
     "scanlines": ((0.0, 0.8), 0.0, "dark lines of an old monitor"),
     "backdrop": (("auto", "drop", "keep"), "auto",
                  "a flat background: drop leaves it dark, keep draws it; auto = keep in the picture's own colors, else drop"),
+    "effect": (("none", "fall"), "none",
+               "what moves on it: fall = streams of characters running down the screen (a picture is then drawn 24 times a second)"),
+    "speed": ((0.25, 3.0), 1.0, "how fast the effect runs"),
 }
 ANIM_DEFAULTS = {"size": 16, "color": "palette", "glow": 0.5, "scanlines": 0.15}
 
@@ -53,7 +57,7 @@ LOOKS = {
 }
 
 # how far one press goes in the board
-ASCII_STEPS = {"size": 1, "ground": 0.1, "contrast": 0.1, "glow": 0.1, "scanlines": 0.05}
+ASCII_STEPS = {"size": 1, "ground": 0.1, "contrast": 0.1, "glow": 0.1, "scanlines": 0.05, "speed": 0.25}
 
 
 def ascii_step(key: str, value, by: int):
@@ -169,7 +173,7 @@ def ascii_text(pack: dict) -> str:
         return ""
     s = ascii_for(pack, "anim" if pack.get("anim") else "image", pack.get("anim") or "")
     return ", ".join([s["chars"] if not pack.get("anim") else f"animation {pack['anim']}", f"{s['size']} px", f"color {s['color']}"]
-                     + [f"{k} {_show(s[k])}" for k in ("ground", "contrast", "glow", "scanlines", "backdrop")
+                     + [f"{k} {_show(s[k])}" for k in ("ground", "contrast", "glow", "scanlines", "backdrop", "effect", "speed")
                         if s[k] != {**{n: d for n, (_, d, _) in ASCII_SETTINGS.items()}, **(ANIM_DEFAULTS if pack.get("anim") else {})}[k]])
 
 

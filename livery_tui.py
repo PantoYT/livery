@@ -260,7 +260,7 @@ class AsciiPanel(ModalScreen[None]):
 
     def rows(self) -> list[str]:
         if self.pack().get("anim"):  # an animation has characters and contrast of its own
-            return [k for k in livery.ASCII_SETTINGS if k not in ("chars", "ground", "contrast", "backdrop")] + ["default"]
+            return [k for k in livery.ASCII_SETTINGS if k not in ("chars", "ground", "contrast", "backdrop", "effect", "speed")] + ["default"]
         return ["on", "look", *livery.ASCII_SETTINGS, "default"]
 
     def row(self) -> str:

@@ -45,7 +45,7 @@ function warm(list){
   const keep = new Map((list || []).map(p => [p.version, p.ascii]));
   for (const m of [cache, stills]) for (const v of [...m.keys()]) if (!keep.has(v) && v !== shown) m.delete(v);
   for (const [v, look] of keep) {
-    if (look && !asciiError) {
+    if (look && !asciiError && !moving(look)) {
       if (!stills.has(v) && !queued.has(v)) {
         queued.add(v);
         drawing = drawing.then(() => new Promise(r => setTimeout(r, 200))).then(() => still(v, look)).catch(asciiFailed).then(() => queued.delete(v));
@@ -53,7 +53,9 @@ function warm(list){
       continue;
     }
     if (cache.has(v)) continue;
-    const img = new Image(); img.decoding = "async"; img.src = mediaUrl(v);
+    const img = new Image(); img.decoding = "async";
+    if (look) img.crossOrigin = "anonymous";  // drawn in characters as it is shown: WebGL takes only pictures it may read
+    img.src = mediaUrl(v);
     cache.set(v, img);
     img.decode().catch(() => cache.delete(v));
   }
@@ -63,7 +65,9 @@ function warm(list){
 const stills = new Map();   // version → canvas with a picture already drawn in characters
 const queued = new Set();   // versions waiting to be drawn ahead
 const live = new Set();     // layers that draw every frame
-let drawing = Promise.resolve(), engine = null, asciiError = "", fpsLimit = 60;
+let drawing = Promise.resolve(), engine = null, asciiError = "", fpsLimit = 60, layers = 0;
+const moving = look => LiveryAscii.EFFECTS[look.effect] > 0;  // a picture with an effect (fall) is drawn again and again
+const clock = () => performance.now() / 1000 % 3600;           // an effect's time; an hour round, so floats stay exact
 let paused = false, told = false, covered = false, watching = false;
 function asciiFailed(e){
   if (e && e.picture) return;   // a file that can't be read is that file's problem
@@ -167,6 +171,7 @@ function reveal(el, version){
 }
 function drop(el){
   el._gone = true; live.delete(el);
+  if (el._release) el._release();
   if (el._video) { el._video.pause(); el._video.removeAttribute("src"); el._video.load(); }
   if (el.tagName === "VIDEO") { el.pause(); el.removeAttribute("src"); el.load(); }  // frees the decoder
   el.remove();
@@ -218,13 +223,35 @@ function show(s){
             if (vid.readyState < 2 || vid.currentTime === at) return false;
             at = vid.currentTime;
             const A = ascii(), again = Math.abs(at - looked) > 2; if (again) looked = at;
-            A.load(vid, vid.videoWidth, vid.videoHeight, again, el); A.render(s.ascii, true);
+            A.load(vid, vid.videoWidth, vid.videoHeight, again, el); A.render(s.ascii, true, clock());
             if (el.dataset.first !== "0") { el.dataset.first = "0"; setTimeout(() => reveal(el, v)); }
           });
         } catch (e) { drop(el); plain(e); }
       }, {once: true});
       document.body.appendChild(el);
       vid.src = url; vid.play().catch(() => {});
+    } else if (s.ascii && moving(s.ascii)) {
+      // a picture with an effect: its characters prepared once, then a frame at the effect's rate
+      let img = cache.get(v);
+      if (!img || img.crossOrigin !== "anonymous") { img = new Image(); img.crossOrigin = "anonymous"; img.src = url; }
+      img.decode().then(() => {
+        if (loading !== v) return;
+        const el = document.createElement("div"); el.className = "l"; prep(el, t);
+        el._img = img;
+        try {
+          const A = ascii(), key = "fx" + ++layers;
+          A.load(img, img.naturalWidth, img.naturalHeight);
+          const h = A.prepare(s.ascii, key);
+          el._release = () => A.release(key);
+          let first = true;
+          run(el, LiveryAscii.EFFECTS[s.ascii.effect], () => {
+            if (ascii() !== A) return false;  // another resolution: this layer is on its way out
+            A.frame(h, clock());
+            if (first) { first = false; setTimeout(() => reveal(el, v)); }
+          });
+          document.body.appendChild(el);
+        } catch (e) { drop(el); plain(e); }
+      }, () => { log("image error for " + v); failed = v; if (loading === v) loading = null; });
     } else if (s.ascii) {
       still(v, s.ascii).then(c => {
         const el = document.createElement("div"); el.className = "l"; prep(el, t);

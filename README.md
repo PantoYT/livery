@@ -220,6 +220,7 @@ while it plays ([below](#wallpaper-engine-scenes-in-characters)). Off until you 
 livery ascii sunset on                  the picture as small characters in its own colors
 livery ascii sunset size=8              smaller: from a distance it is simply the picture
 livery ascii sunset look=single         one color, the pack's accent, on near black
+livery ascii sunset chars=kana effect=fall   half-width katakana, streams of them running down
 livery ascii sunset off                 the plain picture again; the settings stay
 livery ascii                            every look, setting and animation, with what it takes
 ```
@@ -229,9 +230,13 @@ livery ascii                            every look, setting and animation, with 
 In the board: `s` on a pack opens a panel that stays open: arrows pick a setting and change it, and
 the wallpaper follows at once when the pack is on screen. Looks are
 starting points (`full`, `cutout`: its own colors on near black without a flat background,
-`single`); the settings are the characters (`classic`, `lines`, `braille`, `blocks`, `binary`),
-their size, where the color comes from, how much of it shows between them, contrast, glow,
-scanlines and the background. They are saved with the pack (`"ascii": {"size": 8}`).
+`single`); the settings are the characters (`classic`, `lines`, `braille`, `blocks`, `kana`,
+`binary`), their size, where the color comes from, how much of it shows between them, contrast,
+glow, scanlines, the background, and an effect: `fall` sends streams of characters down the
+screen, lighting up what they run over (`speed` sets how fast). A picture with an effect is drawn
+24 times a second, and not at all while a window covers its monitor; without one it is drawn once.
+They are saved with the pack (`"ascii": {"size": 8}`). `kana` takes its katakana from MS Gothic
+or Yu Gothic, else from whatever font Windows falls back to for them.
 
 **How it picks characters.** Brightness alone turns a face into mush. Each character is compared
 by shape: the picture is sampled at 12 points per cell, and the glyph whose own light is

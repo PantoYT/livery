@@ -259,9 +259,11 @@ scene in characters while it plays, every frame, with its motion and effects. Wa
 plays the scene as always; `livery-live.exe` (comes with the installer) lays a window right above
 it on that monitor, below every app window and the taskbar, and draws what WE draws there. It sees
 the desktop window only, so no app windows and no mouse pointer get into the picture. Clicks go
-through it to the desktop. The listener starts it and keeps it running; a switch to another pack
-takes it away under the glass, and a switch to the scene shows the characters only once they are
-of the new scene, so the bare scene never shows in between.
+through it to the desktop. The listener starts it the first time the scene comes on. Switching
+away, the characters go on moving over WE's reload until the next picture is up, then a still of
+them fades into it; the window then waits hidden, its capture stopped, so the next switch back
+shows the characters in under a second. Switching to the scene, the old picture holds until the
+characters are of the new scene, so the bare scene never shows in between.
 
 - **From source** it needs Rust: `cargo build --release` in `live\`, or point `LIVERY_LIVE_EXE`
   at a build of your own. Without it the scene plays as it is, and the listener says so once.
@@ -279,6 +281,8 @@ of the new scene, so the bare scene never shows in between.
 at 2560x1440 on an RTX 3060: a video takes about 1.4 ms per frame at 30 fps, an animation up to
 3.3 ms at 24 fps, and nothing while a window covers the monitor. A WE scene in characters costs
 about 40 % of one CPU core and 10 W more on the graphics card at 30 fps, on top of the scene.
+While another pack is on, `livery-live.exe` waits hidden: next to no CPU, but it and its WebView2
+hold about 0.5 GB of memory until the listener stops (`livery stop`).
 
 ## termwall
 

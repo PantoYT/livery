@@ -39,8 +39,16 @@ unsafe impl Send for Gpu {}
 
 pub struct Capture {
     _item: GraphicsCaptureItem,
-    _pool: Direct3D11CaptureFramePool,
-    _session: GraphicsCaptureSession,
+    pool: Direct3D11CaptureFramePool,
+    session: GraphicsCaptureSession,
+}
+
+/// Stopped at once when dropped: the frame pool's handler would otherwise keep it going.
+impl Drop for Capture {
+    fn drop(&mut self) {
+        let _ = self.session.Close();
+        let _ = self.pool.Close();
+    }
 }
 
 pub struct Setup {
@@ -185,6 +193,6 @@ pub fn start(s: Setup) -> Result<Capture> {
             Ok(())
         }))?;
         session.StartCapture()?;
-        Ok(Capture { _item: item, _pool: pool, _session: session })
+        Ok(Capture { _item: item, pool, session })
     }
 }

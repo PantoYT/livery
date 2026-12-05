@@ -33,11 +33,12 @@ use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle};
 use wry::{Rect, WebContext, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
-const WM_APP_READY: u32 = WM_APP + 1; // the page is up: hand it the buffers, start the capture
+const WM_APP_READY: u32 = WM_APP + 1; // the page wants frames: hand it the buffers (once), start the capture
 const WM_APP_FRAME: u32 = WM_APP + 2; // a frame is in a buffer
-const WM_APP_SHOWN: u32 = WM_APP + 3; // the page has drawn its first frame: show the window
-const WM_APP_QUIT: u32 = WM_APP + 4; // the page says this screen shows something else now
+const WM_APP_SHOWN: u32 = WM_APP + 3; // the page has drawn a frame to show: show the window
+const WM_APP_QUIT: u32 = WM_APP + 4; // the page asks to quit (the listener is gone)
 const WM_APP_GONE: u32 = WM_APP + 5; // the captured desktop window closed
+const WM_APP_HIDE: u32 = WM_APP + 6; // this screen shows something else now: hide, stop the capture, wait
 
 const USAGE: &str = "livery-live --rect X,Y,W,H --url URL [--lod N] [--mask X,Y,W,H] [--data DIR]";
 
@@ -160,6 +161,18 @@ unsafe fn keep_low(me: HWND, desk: HWND) {
     unsafe { SetWindowPos(me, above, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
 }
 
+/// Show this window where keep_low keeps it, in one step. Shown first and moved down after, it
+/// was on top of every window for a moment: a flash of characters over livery's glass and the apps.
+unsafe fn show_low(me: HWND, desk: HWND) {
+    let above = unsafe { GetWindow(desk, GW_HWNDPREV) };
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+    if above.is_null() || above == me || unsafe { GetWindowLongW(above, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST != 0 {
+        unsafe { SetWindowPos(me, null_mut(), 0, 0, 0, 0, flags | SWP_NOZORDER) };
+    } else {
+        unsafe { SetWindowPos(me, above, 0, 0, 0, 0, flags) };
+    }
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     if a.first().is_some_and(|s| s == "--version") {
@@ -246,6 +259,7 @@ unsafe fn run(args: Args) -> i32 {
                 let m = match req.body().as_str() {
                     "ready" => WM_APP_READY,
                     "shown" => WM_APP_SHOWN,
+                    "hide" => WM_APP_HIDE,
                     "quit" => WM_APP_QUIT,
                     _ => return,
                 };
@@ -272,6 +286,7 @@ unsafe fn run(args: Args) -> i32 {
         );
 
         let mut buffers: Vec<ICoreWebView2SharedBuffer> = Vec::new();
+        let mut slots = [0usize; 2];
         let mut cap: Option<capture::Capture> = None;
         let mut shown = false;
         let mut code = 0;
@@ -290,17 +305,23 @@ unsafe fn run(args: Args) -> i32 {
                 }
                 WM_APP_READY if cap.is_none() => {
                     let mut setup = || -> windows::core::Result<capture::Capture> {
-                        let env: ICoreWebView2Environment12 = view.environment().cast()?;
-                        let wv: ICoreWebView2_17 = view.webview().cast()?;
-                        let mut slots = [0usize; 2];
-                        for (k, slot) in slots.iter_mut().enumerate() {
-                            let b = env.CreateSharedBuffer((sw * sh * 4) as u64)?;
-                            let mut p: *mut u8 = null_mut();
-                            b.Buffer(&mut p)?;
-                            *slot = p as usize;
-                            let info = HSTRING::from(format!("{{\"slot\":{k},\"w\":{sw},\"h\":{sh}}}"));
-                            wv.PostSharedBufferToScript(&b, COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, PCWSTR(info.as_ptr()))?;
-                            buffers.push(b);
+                        // the buffers once: the page keeps them while the window waits hidden
+                        if buffers.is_empty() {
+                            let env: ICoreWebView2Environment12 = view.environment().cast()?;
+                            let wv: ICoreWebView2_17 = view.webview().cast()?;
+                            for (k, slot) in slots.iter_mut().enumerate() {
+                                let b = env.CreateSharedBuffer((sw * sh * 4) as u64)?;
+                                let mut p: *mut u8 = null_mut();
+                                b.Buffer(&mut p)?;
+                                *slot = p as usize;
+                                let info = HSTRING::from(format!("{{\"slot\":{k},\"w\":{sw},\"h\":{sh}}}"));
+                                wv.PostSharedBufferToScript(
+                                    &b,
+                                    COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,
+                                    PCWSTR(info.as_ptr()),
+                                )?;
+                                buffers.push(b);
+                            }
                         }
                         capture::start(capture::Setup {
                             window: windows::Win32::Foundation::HWND(desk),
@@ -330,8 +351,14 @@ unsafe fn run(args: Args) -> i32 {
                 }
                 WM_APP_SHOWN if !shown => {
                     shown = true;
-                    ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-                    keep_low(hwnd, desk);
+                    show_low(hwnd, desk);
+                }
+                // Another pack on this screen: the window waits hidden, with its WebView2 warm, so
+                // coming back to the scene takes a fraction of a second instead of two.
+                WM_APP_HIDE => {
+                    shown = false;
+                    ShowWindow(hwnd, SW_HIDE);
+                    cap = None;
                 }
                 WM_TIMER => {
                     if IsWindow(desk) == 0 {

@@ -1,0 +1,90 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>livery live</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block;width:100vw;height:100vh}</style>
+<script>
+// errors before and while ascii.js loads go to the listener's log too
+addEventListener("error", e => fetch("/log?screen=%SCREEN%&t=%TOKEN%&msg=" + encodeURIComponent("live %SCREEN%: " + (e.message || "error") + " " + (e.filename || "").split("?")[0] + ":" + (e.lineno || ""))).catch(() => {}));
+</script>
+<script src="/ascii.js?t=%TOKEN%"></script>
+</head><body><canvas id="c"></canvas>
+<script>
+// A Wallpaper Engine scene in characters, while it plays (live.py). livery-live captures the
+// desktop as WE draws it and puts every frame into one of two shared buffers; this page draws the
+// newest one with ascii.js as it comes (no requestAnimationFrame: the window stays hidden until
+// the first frame is drawn, and a hidden page gets no animation frames). It tells livery-live to
+// show the window then, and to quit when the listener is gone (livery takes it away at a switch).
+"use strict";
+const SCREEN = "%SCREEN%", T = "screen=" + encodeURIComponent(SCREEN) + "&t=%TOKEN%";
+const W = Math.max(1, Math.round(innerWidth * devicePixelRatio)), H = Math.max(1, Math.round(innerHeight * devicePixelRatio));
+const canvas = document.getElementById("c");
+canvas.width = W; canvas.height = H;
+const out = canvas.getContext("bitmaprenderer", {alpha: false});
+const engine = new LiveryAscii.Ascii(W, H), owner = {};
+const buffers = [];
+let fw = 0, fh = 0, src = null, sc = null;
+let look = null, version = "", survey = true, shown = false, newest = null, quitting = false;
+const tell = m => window.ipc.postMessage(m);  // to livery-live (wry's window.ipc)
+const log = m => fetch("/log?" + T + "&msg=" + encodeURIComponent("live " + SCREEN + ": " + m)).catch(() => {});
+const quit = why => { if (!quitting) { quitting = true; log("quits: " + why); setTimeout(() => tell("quit"), 100); } };
+
+function draw(){
+  const slot = newest; newest = null;
+  if (slot === null || !buffers[slot] || !look || quitting) return;
+  const frame = new VideoFrame(new Uint8Array(buffers[slot]), {format: "BGRA", codedWidth: fw, codedHeight: fh, timestamp: 0});
+  try {
+    if (!src || src.width !== fw || src.height !== fh) { src = new OffscreenCanvas(fw, fh); sc = src.getContext("2d", {alpha: false}); }
+    sc.drawImage(frame, 0, 0);
+  } finally { frame.close(); }
+  // the picture's levels are measured once (and again after a change of settings): measuring
+  // them again and again made the scene jump now and then
+  engine.load(src, fw, fh, survey, owner); survey = false;
+  engine.render(look, true);
+  out.transferFromImageBitmap(engine.bitmap());
+  if (!shown) { shown = true; tell("shown"); setTimeout(report, 150); log("first frame " + fw + "x" + fh); }
+}
+
+// the listener's glass over a switch lifts once this says the characters are on screen
+const report = () => fetch("/shown?" + T + "&v=" + encodeURIComponent(version)).catch(() => {});
+
+chrome.webview.addEventListener("sharedbufferreceived", e => {
+  const d = e.additionalData;
+  buffers[d.slot] = e.getBuffer(); fw = d.w; fh = d.h;
+  if (d.slot === 1) log("buffers " + fw + "x" + fh);
+});
+chrome.webview.addEventListener("message", e => {
+  newest = e.data.slot;
+  try { draw(); } catch (err) { log("draw: " + String(err && err.message || err).slice(0, 150)); quit("can't draw"); }
+});
+
+// What this screen shows: long-polled, answered when it changes or after ~25 s
+async function follow(){
+  let failing = 0, seen = "";
+  const pause = ms => new Promise(res => setTimeout(res, ms));
+  while (!quitting) {
+    let s;
+    try {
+      const r = await fetch("/state?" + T + (seen ? "&wait=" + encodeURIComponent(seen) : ""), {cache: "no-store"});
+      if (r.status === 403) return quit("the listener restarted (another token)");
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      s = await r.json(); failing = 0;
+    } catch (e) {
+      if (++failing >= 5) return quit("no listener");
+      await pause(2000);
+      continue;
+    }
+    seen = s.version || "";
+    // Another pack on this screen: go on drawing until livery takes this window away, right
+    // before the glass over that switch lifts (switch.drop_live). Quitting here bared the scene
+    // for as long as the switch took to get to the wallpaper.
+    if (s.kind !== "live" || !s.ascii) { if (!seen) await pause(2000); continue; }
+    if (s.version !== version) {
+      const first = !version;
+      look = s.ascii; version = s.version; survey = true;
+      if (first) { tell("ready"); log("ready, " + W + "x" + H); }   // the buffers and the capture come now
+      else if (shown) report();    // new settings: nothing to wait for
+    }
+  }
+}
+follow();
+</script>
+</body></html>

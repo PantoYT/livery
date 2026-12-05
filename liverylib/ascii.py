@@ -120,7 +120,7 @@ def ascii_on(pack: dict) -> bool:
 def ascii_for(pack: dict, kind: str, what: str, own: bool = True) -> dict | None:
     """What the page needs to draw this screen in characters, or None for the plain thing. own:
     the pack itself put it there; a monitor's default picture stays a picture."""
-    if kind != "anim" and not (own and kind in ("image", "video") and ascii_on(pack)):
+    if kind != "anim" and not (own and kind in ("image", "video", "wallpaper") and ascii_on(pack)):
         return None
     mine = {k: v for k, v in (pack.get("ascii") or {}).items() if k != "on"}
     out = {k: d for k, (_, d, _) in ASCII_SETTINGS.items()}
@@ -206,8 +206,11 @@ def cmd_ascii(args: list[str]) -> None:
         print(f"{name}: {ascii_text(p) or 'a plain picture'}")
         return
     from .screens import pack_screens, shown
-    if not any(w and w[0] in ("image", "video", "anim") for w in map(shown, pack_screens(p, data).values())):
-        sys.exit(f"{name} shows nothing livery's page draws itself (a picture, a video or an animation)"
+    we = (p.get("engine") or engine_of(data)) == "we"
+    if not any(w and (w[0] in ("image", "video", "anim") or w[0] == "wallpaper" and we)
+               for w in map(shown, pack_screens(p, data).values())):
+        sys.exit(f"{name} shows nothing livery can draw in characters (a picture, a video, an animation, "
+                 f"or a Wallpaper Engine scene with the we engine)"
                  + (f"; livery bake {name} turns its scene into a video first" if p.get("wallpaper") else ""))
     if rest == ["off"]:
         if p.get("anim"):
@@ -238,6 +241,10 @@ def cmd_ascii(args: list[str]) -> None:
     print(f"{name}: {ascii_text(p) or 'a plain picture'}")
     if (p.get("engine") or engine_of(data)) == "windows":
         print("  the windows engine shows the plain picture: characters need livery's page (livery engine lively | we)")
+    from .live import live_exe, live_look
+    if live_look(p, data, p) and live_exe() is None:
+        print("  a Wallpaper Engine scene is drawn by livery-live.exe, which this copy doesn't have: build it"
+              " (cargo build --release in live\\) or set LIVERY_LIVE_EXE")
     refresh_current(name, p)
 
 

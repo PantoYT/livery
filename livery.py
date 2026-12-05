@@ -625,6 +625,7 @@ def selftest() -> int:
         check(termwall_cmd(Path(td)) == [str(Path(td) / "termwall.exe")], "termwall: the 3.x program wins")
 
     selftest_ascii(theme, check, raises)
+    selftest_live(theme, check)
 
     from liverylib.screens import positions
     two =[{"n": 1, "rect": (2560, 0, 4480, 1080)}, {"n": 2, "rect": (0, 0, 2560, 1440)}]
@@ -673,6 +674,97 @@ def selftest() -> int:
             check("engine" in str(e) and "we | lively | windows" in str(e), "settings.toml: a bad value is reported")
     print(f"selftest: {ok}/{ok + fail} OK")
     return 0 if fail == 0 else 1
+
+def selftest_live(theme: dict, check) -> None:
+    """A WE scene in characters while it plays (live.py): what the listener is told and serves,
+    and what livery-live is started with. The program itself has its own tests (cargo test)."""
+    import os
+    import tempfile
+    import threading
+    import urllib.error
+    import urllib.request
+    from liverylib import live, page
+    scene = "D:/workshop/431960/1/scene.pkg"
+    on = {"theme": theme, "wallpaper": scene, "ascii": {"size": 12}}
+    we, win = {"monitor": "Monitor0"}, {"monitor": "Monitor0", "engine": "windows"}
+    look = live.live_look(on, we, {"wallpaper": scene})
+    check(look and look["size"] == 12 and look["colors"] == theme, "live: a WE scene with ASCII on is drawn live")
+    check(live.live_look(on, win, {"wallpaper": scene}) is None and live.live_look({**on, "engine": "lively"}, we, {"wallpaper": scene}) is None,
+          "live: only with Wallpaper Engine")
+    check(live.live_look({"theme": theme, "wallpaper": scene}, we, {"wallpaper": scene}) is None
+          and live.live_look({**on, "ascii": {"on": False}}, we, {"wallpaper": scene}) is None, "live: off unless the pack says so")
+    baked = {"wallpaper": scene, "video": "v.webm"}
+    check(live.live_look(on, we, baked) is None and live.live_look({**on, "engine": "we"}, we, baked),
+          "live: a baked loop wins, unless the pack asks for WE itself")
+    check(live.live_look(on, we, {"wallpaper": scene}, own=False) is None, "live: a monitor's default scene stays as it is")
+
+    d = {"n": 2, "rect": (-2560, -288, 0, 1152), "work": (-2560, -288, 0, 1104)}
+    check(live.live_mask({}, d, insider=True, scale=1.0) == "2160,1348,400,44", "live: the Insider watermark's corner is hidden")
+    check(live.live_mask({}, d, insider=True, scale=1.5) == "1960,1326,600,66", "live: ... scaled with the monitor")
+    check(live.live_mask({}, d, insider=False) is None and live.live_mask({"live_mask": False}, d, insider=True) is None,
+          "live: no mask on a release build, or when turned off")
+    check(live.live_mask({"live_mask": [1, 2, 3, 4]}, d, insider=False) == "1,2,3,4", "live: a mask of your own")
+    a = live.host_args("main", d, we, "t k", Path("C:/x/livery-live.exe"))
+    check(a[a.index("--rect") + 1] == "-2560,-288,2560,1440" and "/live?screen=main&t=t%20k" in a[a.index("--url") + 1],
+          "live: livery-live gets the monitor and the page with the token")
+    check(not live.alive(0) and not live.alive(os.getpid()), "live: only a running livery-live counts as one")
+
+    from liverylib.switch import poster_path
+    check(len({poster_path(scene), poster_path(scene, look), poster_path(scene, {**look, "size": 9})}) == 3
+          and poster_path(scene, look) == poster_path(scene.replace("/", "\\"), dict(look)),
+          "live: the still of the characters has its own poster, kept by the settings")
+
+    saved = config.CURRENT, page.load_packs, live.LIVE_STATE, live.LIVE_GO, os.environ.get("LIVERY_LIVE_EXE")
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        data = {"monitor": "Monitor0", "packs": {"scene": on, "plain": {"theme": theme, "wallpaper": scene}}}
+        config.CURRENT, live.LIVE_STATE, live.LIVE_GO = td / "current.json", td / "live.json", td / "live-go.json"
+        page.load_packs = lambda *a: data
+        try:
+            fake = td / "livery-live.exe"
+            fake.write_bytes(b"")
+            os.environ["LIVERY_LIVE_EXE"] = str(fake)
+            check(live.live_exe() == fake, "live: LIVERY_LIVE_EXE points at a build of your own")
+            httpd = serve_media(port=0, token="tok")
+            threading.Thread(target=httpd.serve_forever, daemon=True).start()
+            base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+            def get(path):
+                try:
+                    with urllib.request.urlopen(base + path) as r:
+                        return r.status, r.read().decode("utf-8")
+                except urllib.error.HTTPError as e:
+                    return e.code, ""
+            write_current("scene", on)
+            st = json.loads(get("/state?screen=main&t=tok")[1])
+            check(st["kind"] == "live" and st["media"] == scene and st["version"].startswith("scene:live~") and st["ascii"] == look,
+                  "live: the screen is live, with the settings to draw it")
+            check(live.is_live("main") and live.drop_live("main") is None, "live: a live screen keeps its host")
+            check(live.wanted() == set(), "live: no host before the switch lets it (WE draws the scene first)")
+            live.let_live("main", scene)
+            check(live.wanted() == {"main"}, "live: ... and one once it does")
+            write_current("scene", {**on, "ascii": {"size": 9}})
+            check(live.wanted() == {"main"}, "live: new settings need no new go")
+            code, html = get("/live?screen=main&t=tok")
+            check(code == 200 and 'SCREEN = "main"' in html and "t=tok" in html and "%TOKEN%" not in html,
+                  "live: the listener serves the page with its screen and token")
+            check(get("/live?screen=main&t=no")[0] == 403 and get("/live?screen=%3C/script%3E&t=tok")[0] == 400,
+                  "live: not without the token, and no screen name that isn't a name")
+            check(get("/ascii.js?t=tok") == (200, ascii_js()), "live: and ascii.js")
+            write_current("plain", data["packs"]["plain"])
+            check(not live.is_live("main") and "main" not in json.loads(config.CURRENT.read_text(encoding="utf-8"))["screens"],
+                  "live: the same scene without characters is WE's own again")
+            live.drop_live("main")
+            write_current("scene", on)
+            check(live.wanted() == set(), "live: leaving takes the go back: coming back waits for WE again")
+            httpd.shutdown()
+        finally:
+            config.CURRENT, page.load_packs, live.LIVE_STATE, live.LIVE_GO = saved[:4]
+            if saved[4] is None:
+                os.environ.pop("LIVERY_LIVE_EXE", None)
+            else:
+                os.environ["LIVERY_LIVE_EXE"] = saved[4]
+
 
 def selftest_ascii(theme: dict, check, raises) -> None:
     """ASCII wallpapers without the picture: settings, what the page is told, the files it gets."""

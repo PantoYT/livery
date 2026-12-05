@@ -11,6 +11,7 @@ from pathlib import Path
 from . import config
 from .config import *  # noqa: F401,F403
 from .ascii import ascii_for, ascii_js, ascii_tag
+from .live import live_look
 from .screens import PAGE_KINDS
 
 
@@ -180,7 +181,8 @@ async function poll(){
     warm(s.preload);
     // livery rewrote this page (an update): WE/Lively keep the old one in memory — reload once
     if (s.page && s.page !== PAGE_V && newPage(s.page)) return;
-    if (!(s.media || s.kind === "anim") || s.version === shown || s.version === loading || s.version === failed) return;
+    // "live": WE plays the scene itself and livery-live draws it (live.py); this page is on its way out
+    if (!(s.media || s.kind === "anim") || s.kind === "live" || s.version === shown || s.version === loading || s.version === failed) return;
     loading = s.version;
     now = s;
     show(s);
@@ -461,6 +463,10 @@ def write_current(name: str, pack: dict) -> None:
     screens = dict(prev)
     for sname, entry in pack_screens(pack, data).items():
         s = shown(entry)
+        if live := live_look(pack, data, entry, own=is_own(pack, sname)):  # a WE scene in characters: live.py
+            screens[sname] = {"media": entry["wallpaper"], "kind": "live", "version": f"{name}:live{ascii_tag(live)}",
+                              "ascii": live}
+            continue
         if s and s[0] in PAGE_KINDS:
             media = s[1]
             look = ascii_for(pack, *s, own=is_own(pack, sname))
@@ -756,6 +762,18 @@ def serve_media(port: int = LIVERY_PORT, token: str | None = None):
                 return
             q = parse_qs(urlsplit(self.path).query)
             screen = q.get("screen", ["main"])[0]
+            if path == "/live":  # the page livery-live shows over a WE scene (live.py)
+                import re
+                if not re.fullmatch(r"[\w-]{1,40}", screen):
+                    self._send(400, b"", "text/plain")
+                    return
+                html = (Path(__file__).parent / "live.html").read_text(encoding="utf-8")
+                body = html.replace("%SCREEN%", json.dumps(screen)[1:-1]).replace("%TOKEN%", token)
+                self._send(200, body.encode(), "text/html; charset=utf-8")
+                return
+            if path == "/ascii.js":
+                self._send(200, ascii_js().encode(), "text/javascript; charset=utf-8")
+                return
             if path == "/state" and q.get("wait", [""])[0]:
                 wait_change(screen, q["wait"][0], q.get("pv", [""])[0])
             try:

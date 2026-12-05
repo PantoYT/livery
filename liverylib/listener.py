@@ -73,6 +73,10 @@ def listen() -> None:
         httpd = serve_media()
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         print(f"  images: http://127.0.0.1:{LIVERY_PORT}")
+        # WE scenes drawn in characters while they play: one livery-live per such screen
+        from . import page as page_mod
+        from .live import keeper
+        threading.Thread(target=keeper, args=(page_mod._token[0],), daemon=True).start()
     except OSError as e:
         owner = port_owner(LIVERY_PORT)
         if owner == "livery":
@@ -127,6 +131,8 @@ def listen() -> None:
         if d.get("autobake", True) is False or p.get("autobake") is False or p.get("engine") == "we" \
                 or engine_of(d) == "we" and not d.get("autobake") or not ffmpeg_ok():
             return
+        if ascii_on(p) and engine_of(d) == "we":
+            return  # drawn in characters while it plays (live.py): a baked loop would take its place
         if time.monotonic() - baked_tries.get(name, -1e9) < 600:
             return  # at most one attempt per pack every 10 minutes
         if winwall.covering_windows(main_rect()):
@@ -153,15 +159,25 @@ def listen() -> None:
                 wall = p.get("wallpaper")
                 if page_media(p) or not wall:
                     continue
-                if poster_path(wall).exists():
+                # drawn live in characters: a still of them, once the host's page has them up
+                from .live import live_entry
+                live = live_entry("main")
+                to = poster_path(wall, live["ascii"]) if live and live.get("media") == wall else None
+                if to is not None:
+                    try:
+                        if json.loads(SHOWN.read_text(encoding="utf-8")).get("main") != live.get("version"):
+                            continue
+                    except (OSError, ValueError):
+                        continue
+                if (to or poster_path(wall)).exists():
                     maybe_bake(d, cur, p)
                     continue
                 if not same_path(we_current(we_exe().parent / "config.json").get(d["monitor"], ""), wall):
                     continue
-                if time.monotonic() - tried.get(wall, -1e9) < 10:
+                if time.monotonic() - tried.get(str(to or wall), -1e9) < 10:
                     continue  # don't hammer while a window sits on the monitor
-                tried[wall] = time.monotonic()
-                note = capture_poster(p)
+                tried[str(to or wall)] = time.monotonic()
+                note = capture_poster(p, to)
                 if note.startswith("poster"):
                     print(f"  {cur}: {note}")
             except Exception as e:  # never let a poster attempt take the listener down

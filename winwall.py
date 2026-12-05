@@ -112,7 +112,8 @@ def _dpi_aware() -> None:
 
 # Desktop layers that are never "a window covering the wallpaper". The taskbar is always on
 # top of the wallpaper anyway, so a poster that includes it looks the same once in place.
-_DESKTOP_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+# liveryLive: livery-live, a WE scene drawn in characters right above the desktop (liverylib/live.py)
+_DESKTOP_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "liveryLive"}
 
 
 def covering_windows(rect: tuple[int, int, int, int]) -> list[str]:
@@ -232,7 +233,7 @@ def covered(rect: tuple[int, int, int, int], points: tuple[float, ...] = (0.2, 0
             root = user32.GetAncestor(hwnd, 2) if hwnd else None  # GA_ROOT
             cls = ctypes.create_unicode_buffer(64)
             user32.GetClassNameW(root or hwnd, cls, 64)
-            if not hwnd or cls.value in desktop or cls.value.startswith(("WPEDesktop", "liveryGlass")):
+            if not hwnd or cls.value in desktop or cls.value.startswith(("WPEDesktop", "liveryGlass", "liveryLive")):
                 return False
     return True
 

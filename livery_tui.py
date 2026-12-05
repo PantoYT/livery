@@ -1730,8 +1730,12 @@ class LiveryApp(App):
         from liverylib.auto import current_pack
         from liverylib.screens import pack_screens, shown
         data = self.packs()
-        if not any(w and w[0] in ("image", "video", "anim") for w in map(shown, pack_screens(data["packs"][name], data).values())):
-            self.log_line(f"{name} has no picture, video or animation that livery draws itself")
+        from liverylib.config import engine_of
+        p = data["packs"][name]
+        we = (p.get("engine") or engine_of(data)) == "we"
+        if not any(w and (w[0] in ("image", "video", "anim") or w[0] == "wallpaper" and we)
+                   for w in map(shown, pack_screens(p, data).values())):
+            self.log_line(f"{name} has no picture, video, animation or Wallpaper Engine scene that livery draws in characters")
             return
         panel = AsciiPanel(name, current_pack() == name)
 

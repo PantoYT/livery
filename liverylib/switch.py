@@ -12,6 +12,7 @@ from . import config
 from .config import *  # noqa: F401,F403
 from .page import *  # noqa: F401,F403
 from .ascii import ascii_on
+from .live import drop_live, let_live, live_entry, live_exe, running
 from .screens import PAGE_KINDS
 
 
@@ -186,16 +187,18 @@ POSTERS = STATE / "posters"
 
 POSTER_SETTLE = 20.0  # seconds a WE pack must be on screen before its frame is trusted
 
-def poster_path(wallpaper: str) -> Path:
+def poster_path(wallpaper: str, look: dict | None = None) -> Path:
     """A WE pack's poster, keyed by the wallpaper file — a pack that changes its wallpaper
-    (or is renamed) never shows a stale frame."""
+    (or is renamed) never shows a stale frame. A scene drawn live in characters (live.py) has its
+    own, keyed by its ASCII settings too: a still of the characters, not of the scene."""
     import hashlib
-    key = os.path.normcase(os.path.normpath(wallpaper)).encode("utf-8")
-    return POSTERS / (hashlib.sha1(key).hexdigest()[:16] + ".png")
+    from .ascii import ascii_tag
+    key = os.path.normcase(os.path.normpath(wallpaper)) + (f"\0live{ascii_tag(look)}" if look else "")
+    return POSTERS / (hashlib.sha1(key.encode("utf-8")).hexdigest()[:16] + ".png")
 
-def capture_poster(pack: dict) -> str:
-    """Grab the live wallpaper on the main monitor as the pack's poster — only when nothing
-    covers that monitor and the frame is not a flat color (WE loading/paused/cover). The
+def capture_poster(pack: dict, to: Path | None = None) -> str:
+    """Grab the live wallpaper on the main monitor as the pack's poster (or as `to`) — only when
+    nothing covers that monitor and the frame is not a flat color (WE loading/paused/cover). The
     caller makes sure this pack's wallpaper is the one on screen and has settled."""
     import winwall
     dw = winwall.DesktopWallpaper()
@@ -210,7 +213,7 @@ def capture_poster(pack: dict) -> str:
         return "flat frame (WE not drawing yet)"
     if winwall.covering_windows(rect):  # something popped up during the grab
         return "covered during the grab"
-    out = winwall.write_png(poster_path(pack["wallpaper"]), w, h, px)
+    out = winwall.write_png(to or poster_path(pack["wallpaper"]), w, h, px)
     return f"poster {w}×{h} → {out.name}"
 
 def cover(pack: dict, entry: dict | None = None, display: int | None = None) -> str:
@@ -476,9 +479,14 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
         wall = path
     exe = we_exe()
     reload_page = not dry_run and take_rewritten(wall)  # the page changed (a new port): WE must reload it
+    live = live_entry(screen) if kind == "wallpaper" and not dry_run else {}  # the scene in characters
     try:
         if same_path(we_current(exe.parent / "config.json").get(scr["we"], ""), wall) and not reload_page:
-            return "no WE reload"
+            if live:  # the scene is up already: the characters come over it as soon as they can
+                let_live(screen, live["media"])
+                return "no WE reload; live"
+            gone = None if dry_run else drop_live(screen)  # the same scene without characters
+            return "no WE reload" + (f"; {gone}" if gone else "")
     except (OSError, ValueError, RuntimeError, KeyError):
         pass  # can't read it — set it blindly
     cmd = we_command(exe, scr["we"], wall)
@@ -486,13 +494,20 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
         return "WE: " + subprocess.list2cmdline(cmd)
     if not exe.exists():
         return f"{exe} not found — set LIVERY_WE_EXE, or use another engine (livery engine lively|windows)"
-    poster = poster_path(path) if kind == "wallpaper" else None
+    # The poster: a still of the new wallpaper, or of its characters when it is drawn live. Without
+    # one of those the glass holds the old picture: a still of the bare scene would flash between.
+    poster = (poster_path(path, live.get("ascii")) if live else poster_path(path)) if kind == "wallpaper" else None
     glass = open_glass(scr["n"], poster if poster is not None and poster.exists() else None)
+    was = bool(live) and running(screen)  # from one live scene to another: the host stays and follows WE
+    let_live(screen, live["media"] if was else None)
     if glass is None:  # no glass: the Windows wallpaper underneath hides WE's loading instead
         note = cover(pack, entry, scr["n"])
         subprocess.run(cmd, check=False, timeout=30, creationflags=CREATE_NO_WINDOW)
         keep_muted()
-        return f"WE reload ({note})"
+        if live:
+            let_live(screen, live["media"])
+        gone = drop_live(screen)
+        return f"WE reload ({note})" + (f"; {gone}" if gone else "")
     forget_shown(screen)  # an old "shown" of the same pack would lift the glass before WE reloads
     if kind not in PAGE_KINDS:
         # While WE swaps its window the Windows wallpaper shows through for a moment; a stale
@@ -505,7 +520,9 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
             pass
     subprocess.run(cmd, check=False, timeout=30, creationflags=CREATE_NO_WINDOW)
     keep_muted()
-    waited = settle(screen, kind, glass)
+    waited = settle_live(screen, live, was, glass) if live else settle(screen, kind, glass)
+    if gone := drop_live(screen):  # before the glass lifts, or it would lift onto the old scene in characters
+        waited += f"; {gone}"
     try:
         data = load_packs()
     except (OSError, ValueError):
@@ -571,25 +588,60 @@ def forget_shown(screen: str) -> None:
         save_json(SHOWN, done)
 
 
+def wait_shown(screen: str, limit: float, want: str | None = None) -> float | None:
+    """Seconds until livery's page (or the live page) reports this screen's new version, or None."""
+    import time
+    if want is None:
+        try:
+            want = (json.loads(config.CURRENT.read_text(encoding="utf-8")).get("screens") or {}).get(screen, {}).get("version")
+        except (OSError, ValueError):
+            want = None
+    t0 = time.monotonic()
+    while want and time.monotonic() - t0 < limit:
+        try:
+            if json.loads(SHOWN.read_text(encoding="utf-8")).get(screen) == want:
+                return time.monotonic() - t0
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.05)
+    return None
+
+
+def settle_live(screen: str, live: dict, was: bool, glass) -> str:
+    """The glass over a switch to a scene drawn in characters (live.py). From another live scene
+    the host stays and follows WE: the glass goes once the characters change under it. Else WE
+    draws the scene first, under the glass; only then the listener starts livery-live, so its first
+    characters are of this scene, and the glass goes when its page reports them."""
+    import winwall
+    try:
+        hidden = winwall.covered(glass.rect)  # windows over the monitor: nobody sees a scene drawn
+    except Exception:
+        hidden = False
+    if was:
+        if hidden:
+            return "covered by windows, no wait"
+        seen = glass.wait_changed(timeout=8.0)
+        return f"characters changed after {seen:.2f} s" if seen is not None else "characters not seen to change in 8 s"
+    if hidden:
+        note = "covered by windows"
+    else:
+        seen = glass.wait_changed(timeout=8.0)
+        note = f"scene seen after {seen:.2f} s" if seen is not None else "scene not seen in 8 s"
+    let_live(screen, live["media"])
+    if not live_exe():
+        return note + "; no livery-live.exe"
+    up = wait_shown(screen, 10.0, live.get("version"))  # WebView2 starting cold takes a while
+    return note + (f", characters up after {up:.1f} s" if up is not None else ", characters didn't report in 10 s")
+
+
 def settle(screen: str, kind: str, glass=None) -> str:
     """How long the glass stays: until livery's page reports the new picture is up (images,
     videos, web); for a WE scene, until the glass sees it drawn underneath (the glass is
     excluded from screen capture), else after "scene_settle_ms"."""
     import time
     if kind in PAGE_KINDS:
-        try:
-            want = (json.loads(config.CURRENT.read_text(encoding="utf-8")).get("screens") or {}).get(screen, {}).get("version")
-        except (OSError, ValueError):
-            want = None
-        t0 = time.monotonic()
-        while want and time.monotonic() - t0 < 6:
-            try:
-                if json.loads(SHOWN.read_text(encoding="utf-8")).get(screen) == want:
-                    return f"page up after {time.monotonic() - t0:.1f} s"
-            except (OSError, ValueError):
-                pass
-            time.sleep(0.05)
-        return "page didn't report — lifted after 6 s"
+        up = wait_shown(screen, 6.0)
+        return f"page up after {up:.1f} s" if up is not None else "page didn't report — lifted after 6 s"
     if glass is not None:
         import winwall
         try:
@@ -650,6 +702,8 @@ def apply_wallpaper(monitor: str, pack: dict, dry_run: bool = False) -> str:
             continue
         kind, path = what
         try:
+            if engine != "we" and not dry_run and (gone := drop_live(sname)):
+                notes.append(f"{sname}: {gone}")  # only WE's scenes are drawn live
             if engine == "lively":
                 note = show_lively(sname, scr, kind, path, data, dry_run)
             elif engine == "windows":

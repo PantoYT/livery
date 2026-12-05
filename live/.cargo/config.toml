@@ -1,0 +1,4 @@
+# The C runtime goes into the program. Linked dynamically it needs VCRUNTIME140.dll, which comes with
+# the Visual C++ redistributable and not with Windows. tools/check_imports.py holds the build to this.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -550,6 +550,12 @@ def show_we(screen: str, scr: dict, kind: str, path: str, entry: dict, pack: dic
                                                         STATE / f"solid-{pack['theme']['bg'].lstrip('#')}.bmp")), scr["n"])
         except Exception:
             pass
+    if not wall.lower().endswith((".html", ".htm")):
+        try:  # under the glass: unloading it, WE would flash the old page on the primary monitor
+            import winwall
+            winwall.hide_web_wallpaper(glass.rect)
+        except Exception:
+            pass
     subprocess.run(cmd, check=False, timeout=30, creationflags=CREATE_NO_WINDOW)
     keep_muted()
     waited = settle_live(screen, live, was, warm, glass) if live else settle(screen, kind, glass)

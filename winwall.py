@@ -274,6 +274,54 @@ def wallpaper_host(rect: tuple[int, int, int, int]) -> int | None:
     return user32.GetAncestor(found[0], 2)  # GA_ROOT
 
 
+def hide_web_wallpaper(rect: tuple[int, int, int, int], wait: float = 0.3) -> int:
+    """Hide WE's web wallpaper on that monitor (CEF's Chrome_WidgetWin_1 inside WE's
+    WPEDesktopCEFWindow) right before WE replaces it with something else. Unloading a web
+    wallpaper, WE detaches the CEF window first: for a few frames it is a top-level window at its
+    old coordinates, now counted from the primary monitor's corner, so the old page flashed over
+    every window there. Hidden first, it stays hidden. ShowWindowAsync: never waits on WE's
+    thread. Returns how many windows went."""
+    import time
+    _dpi_aware()
+    user32 = ctypes.windll.user32
+    found: list[int] = []
+
+    def overlaps(hwnd) -> bool:
+        r = wintypes.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(r))
+        return min(r.right, rect[2]) - max(r.left, rect[0]) > 0 and min(r.bottom, rect[3]) - max(r.top, rect[1]) > 0
+
+    def cls(hwnd) -> str:
+        b = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, b, 64)
+        return b.value
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def inner(hwnd, _):
+        if cls(hwnd) == "Chrome_WidgetWin_1" and user32.IsWindowVisible(hwnd):
+            found.append(hwnd)
+        return True
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def child(hwnd, _):
+        if cls(hwnd).startswith("WPEDesktopCEF") and overlaps(hwnd):
+            user32.EnumChildWindows(hwnd, inner, 0)
+        return True
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def top(hwnd, _):
+        user32.EnumChildWindows(hwnd, child, 0)
+        return True
+
+    user32.EnumWindows(top, 0)
+    for hwnd in found:
+        user32.ShowWindowAsync(hwnd, 0)  # SW_HIDE
+    end = time.monotonic() + wait
+    while any(user32.IsWindowVisible(h) for h in found) and time.monotonic() < end:
+        time.sleep(0.01)
+    return len(found)
+
+
 class Glass:
     """glass = Glass(rect); glass.open() → True if it is up; ...reload...; glass.fade(350).
 

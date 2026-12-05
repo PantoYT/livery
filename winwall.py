@@ -419,13 +419,20 @@ class Glass:
         old = gdi32.SelectObject(mdc, hbmp)
         fade = {"ms": 0, "t0": 0.0}
         blend = {"k": 0.0, "ms": 1, "t0": 0.0}  # how far the poster has come in over the old picture
-        pdc = pbmp = pold = None
+        pdc = pbmp = pold = bdc = bbmp = bold = None
         if art is not None:
             pdc = gdi32.CreateCompatibleDC(None)
             pbits = ctypes.c_void_p()
             pbmp = gdi32.CreateDIBSection(pdc, info, 0, ctypes.byref(pbits), None, 0)
             ctypes.memmove(pbits, art, len(art))
             pold = gdi32.SelectObject(pdc, pbmp)
+            # a frame of the crossfade is put together here and reaches the window in one blit:
+            # drawn there in two steps (the still, then the poster over it), the half-drawn frame
+            # (the old picture alone) showed now and then while other threads held Python
+            bdc = gdi32.CreateCompatibleDC(None)
+            bbits = ctypes.c_void_p()
+            bbmp = gdi32.CreateDIBSection(bdc, info, 0, ctypes.byref(bbits), None, 0)
+            bold = gdi32.SelectObject(bdc, bbmp)
 
         def proc(hwnd, msg, wparam, lparam):
             if msg == 0x000F:  # WM_PAINT
@@ -433,10 +440,12 @@ class Glass:
                 dc = user32.BeginPaint(hwnd, ctypes.byref(ps))
                 if pdc and blend["k"] >= 1:
                     gdi32.BitBlt(dc, 0, 0, w, h, pdc, 0, 0, 0x00CC0020)
+                elif pdc and blend["k"] > 0:  # BLENDFUNCTION: AC_SRC_OVER, constant alpha
+                    gdi32.BitBlt(bdc, 0, 0, w, h, mdc, 0, 0, 0x00CC0020)
+                    gdi32.GdiAlphaBlend(bdc, 0, 0, w, h, pdc, 0, 0, w, h, int(255 * blend["k"]) << 16)
+                    gdi32.BitBlt(dc, 0, 0, w, h, bdc, 0, 0, 0x00CC0020)
                 else:
                     gdi32.BitBlt(dc, 0, 0, w, h, mdc, 0, 0, 0x00CC0020)
-                    if pdc and blend["k"] > 0:  # BLENDFUNCTION: AC_SRC_OVER, constant alpha
-                        gdi32.GdiAlphaBlend(dc, 0, 0, w, h, pdc, 0, 0, w, h, int(255 * blend["k"]) << 16)
                 user32.EndPaint(hwnd, ctypes.byref(ps))
                 return 0
             if msg == self.WM_APP_POSTER:
@@ -512,6 +521,9 @@ class Glass:
                 gdi32.SelectObject(pdc, pold)
                 gdi32.DeleteObject(pbmp)
                 gdi32.DeleteDC(pdc)
+                gdi32.SelectObject(bdc, bold)
+                gdi32.DeleteObject(bbmp)
+                gdi32.DeleteDC(bdc)
             user32.UnregisterClassW(cls_name, hinst)
         finally:
             self.hwnd = None

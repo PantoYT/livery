@@ -118,17 +118,21 @@ void main(){
 
 // match: glyph index, brightness, and the effect's light on the cell (0.5 = none)
 const F_MATCH = HEAD + `
-uniform sampler2D ink, shapes, prev; uniform ivec2 grid; uniform int count, mode, fx; uniform float contrast, keep, weight, vary, reach, joined, time;
+uniform sampler2D ink, shapes, prev, room, lanes; uniform ivec2 grid; uniform int count, mode, fx; uniform vec4 fit;
+uniform float contrast, keep, weight, vary, reach, joined, time;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-// fall: a stream in about every second column, each with its own speed, length and gap; its light
-// on this cell (0..1), brightest at the head
+// fall: streams running down the screen, each with its own speed, length and gap. In about every
+// second column where the picture is empty, fewer the more of the column it fills; and they pass
+// behind what is there (room: 1 = empty). The light on this cell (0..1), brightest at the head.
 float fall(ivec2 cell, ivec2 size){
   if (fx != 1) return 0.0;
-  vec2 c = vec2(cell), sz = vec2(size);
-  float lane = hash(vec2(c.x, 7.0)), speed = 9.0 + 14.0 * hash(vec2(c.x, 3.0)), len = 8.0 + 22.0 * hash(vec2(c.x, 5.0));
+  vec2 c = vec2(cell), sz = vec2(size), uv = (c + 0.5) / sz * fit.xy + fit.zw;  // the cell on the picture
+  float lane = hash(vec2(c.x, 7.0));
+  if (lane < 1.0 - 0.55 * texture(lanes, vec2(uv.x, 0.5)).r) return 0.0;
+  float speed = 9.0 + 14.0 * hash(vec2(c.x, 3.0)), len = 8.0 + 22.0 * hash(vec2(c.x, 5.0));
   float span = sz.y + len, head = mod(time * speed + lane * span * 3.0, span * (1.6 + lane));
-  float d = head - (sz.y - 1.0 - c.y);  // rows from the stream's head, counted down the screen
-  return lane > 0.45 && d >= 0.0 && d < len ? pow(1.0 - d / len, 1.6) : 0.0;
+  float d = head - c.y;  // rows above the stream's head (row 0 is the top of the screen)
+  return d >= 0.0 && d < len ? pow(1.0 - d / len, 1.6) * texture(room, uv).r : 0.0;
 }
 void main(){
   ivec2 cell = ivec2(gl_FragCoord.xy), n = grid; float s[12]; float hi = 0.0, sum = 0.0; int k = n.x * n.y;
@@ -389,7 +393,7 @@ class Ascii {
       if (look || !was) {
         const s = survey(img, w, h, 160), mix = (a, b) => a.map((x, i) => x + (b[i] - x) * 0.3);
         s.mask.data.fill(255);                       // the subject moves: the backdrop goes by its color alone
-        owner._look = was ? {...was, all: mix(was.all, s.all), subject: mix(was.subject, s.subject)} : s;
+        owner._look = was ? {...was, all: mix(was.all, s.all), subject: mix(was.subject, s.subject), room: blend(was.room, s.room)} : s;
       }
       this.look = owner._look;
     }
@@ -424,7 +428,16 @@ class Ascii {
     const lv = full ? [0, 1, 1] : drop ? L.subject : L.all, c = Math.max(0.1, o.contrast), mid = (lv[0] + lv[1]) / 2, half = (lv[1] - lv[0]) / 2 / c;
     this.run("ink", ink, {matte, size: [sw, sh], level: [mid - half, mid + half, lv[2]], local: full ? 0 : TUNE.local, peak: full ? 0.65 : 0, lines: gx > 1 ? TUNE.lines : 0,
                           lift: full ? TUNE.fill : drop ? TUNE.lift : 0, big: Math.log2(gx * 8)});
-    const h = {key, o, A, cols, rows, matte, ink, full, lod: Math.log2(Math.max(gx, gy)), keep: video && !this.fresh};
+    const h = {key, o, A, cols, rows, matte, ink, full, fit, lod: Math.log2(Math.max(gx, gy)), keep: video && !this.fresh};
+    if (FX_ID[o.effect]) {  // where the effect has room, per key: other pictures are drawn in between
+      const R = L.room, gl = this.gl;
+      h.room = this.target("room:" + key, R.w, R.h, {r: true}); h.lanes = this.target("lanes:" + key, R.w, 1, {r: true});
+      if (h.room.data !== R.data) {
+        gl.bindTexture(gl.TEXTURE_2D, h.room.id); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, R.w, R.h, gl.RED, gl.UNSIGNED_BYTE, R.data);
+        gl.bindTexture(gl.TEXTURE_2D, h.lanes.id); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, R.w, 1, gl.RED, gl.UNSIGNED_BYTE, R.lanes);
+        h.room.data = R.data;
+      }
+    }
     this.fresh = false;
     return h;
   }
@@ -436,13 +449,13 @@ class Ascii {
     const flip = this.flips[key] = this.flips[key] ? 0 : 1;
     const cells = this.target(`cells:${key}:${flip}`, cols, rows, {nearest: true}), prev = this.target(`cells:${key}:${1 - flip}`, cols, rows, {nearest: true});
     this.run("match", cells, {ink, shapes: A.shapes, prev, grid: A.grid, count: A.count, contrast: TUNE.shape, weight: TUNE.weight, vary: full ? 0 : TUNE.vary, reach: TUNE.reach, joined: TUNE.joined,
-                              fx: FX_ID[o.effect] || 0, time: time * o.speed, mode: o.chars === "braille" ? 1 : o.chars === "binary" ? 2 : 0, keep: h.keep ? TUNE.keep : 0});
+                              fx: FX_ID[o.effect] || 0, time: time * o.speed, fit: h.fit, room: h.room || A.shapes, lanes: h.lanes || A.shapes, mode: o.chars === "braille" ? 1 : o.chars === "binary" ? 2 : 0, keep: h.keep ? TUNE.keep : 0});
     this.paint(o, A, cells, matte, h.lod);
   }
 
   release(key) {  // a layer that is gone gives its textures back
     delete this.flips[key];
-    for (const n of [`matte:${key}`, `ink:${key}`, `cells:${key}:0`, `cells:${key}:1`])
+    for (const n of [`matte:${key}`, `ink:${key}`, `cells:${key}:0`, `cells:${key}:1`, `room:${key}`, `lanes:${key}`])
       if (this.tex[n]) { this.gl.deleteTexture(this.tex[n].id); delete this.tex[n]; }
   }
 
@@ -498,7 +511,7 @@ function oklab(r, g, b) {
 // Levels (dark and light end, midtone) and a flat backdrop: one color along most of the border.
 // Its mask grows in from the border, so the same color inside the subject stays.
 function survey(img, iw, ih, w) {
-  const h = Math.max(1, Math.round(480 * ih / iw)), cv = new OffscreenCanvas(w, h), c = cv.getContext("2d", {willReadFrequently: true});
+  const h = Math.max(1, Math.round(w * ih / iw)), cv = new OffscreenCanvas(w, h), c = cv.getContext("2d", {willReadFrequently: true});
   c.drawImage(img, 0, 0, w, h);
   const d = c.getImageData(0, 0, w, h).data, n = w * h, lab = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { const p = oklab(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]); lab[i * 3] = p[0]; lab[i * 3 + 1] = p[1]; lab[i * 3 + 2] = p[2]; }
@@ -528,7 +541,63 @@ function survey(img, iw, ih, w) {
     const med = Math.min(0.95, Math.max(0.05, (at(0.5) - lo) / (hi - lo)));
     return [lo, hi, Math.min(1.5, Math.max(0.75, Math.log(0.5) / Math.log(med)))];
   };
-  return {flat, lab: base, mask: {w, h, data}, all: levels(() => true), subject: flat ? levels(i => !data[i]) : [0, 1, 1]};
+  return {flat, lab: base, mask: {w, h, data}, all: levels(() => true), subject: flat ? levels(i => !data[i]) : [0, 1, 1],
+          room: roomOf(lab, w, h, flat ? data : null)};
+}
+
+// Where an effect has room: 1 where the picture is empty (a flat backdrop, sky, a bare wall), 0 on
+// what is in it and a little around it; lanes = the same for each column as a whole. A flat
+// backdrop's mask says where the subject is; else the amount of detail around each point does.
+function roomOf(lab, w, h, backdrop) {
+  const n = w * h, busy = new Float32Array(n);
+  if (backdrop) for (let i = 0; i < n; i++) busy[i] = backdrop[i] ? 0 : 1;
+  else for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    busy[i] = Math.abs(lab[(i + 1) * 3] - lab[(i - 1) * 3]) + Math.abs(lab[(i + w) * 3] - lab[(i - w) * 3]);
+  }
+  const r = Math.max(2, Math.round(w * ROOM.reach)), d = blur(blur(busy, w, h, r), w, h, r);
+  let lo = ROOM.near[0], hi = ROOM.near[1];
+  if (!backdrop) {  // detail: sky stays sky, and in a picture full of it the calmest part counts as room
+    const sorted = Float32Array.from(d).sort();
+    lo = Math.max(ROOM.detail[0], sorted[Math.floor(n * ROOM.calm)]); hi = Math.max(lo * 2.5, ROOM.detail[1]);
+  }
+  const data = new Uint8Array(n), lanes = new Uint8Array(w);
+  for (let i = 0; i < n; i++) { const t = Math.min(1, Math.max(0, (d[i] - lo) / (hi - lo))); data[i] = Math.round(255 * (1 - t * t * (3 - 2 * t))); }
+  for (let x = 0; x < w; x++) { let s = 0; for (let y = 0; y < h; y++) s += data[y * w + x]; lanes[x] = Math.round(s / h); }
+  return {w, h, data, lanes};
+}
+const ROOM = {
+  reach: 0.025,       // how far around a thing it counts as there, a share of the width (blurred twice)
+  near: [0.004, 0.2], // flat backdrop: the share of subject within reach that starts / ends the room
+  detail: [0.012, 0.05], // else: the detail (OKLab lightness steps) that starts / ends it
+  calm: 0.3,          // ... and the calmest 30% of a busy picture is room anyway
+};
+
+function blur(a, w, h, r) {  // a box of 2r+1, across then down
+  const t = new Float32Array(a.length), o = new Float32Array(a.length), k = 1 / (2 * r + 1);
+  for (let y = 0; y < h; y++) {
+    let s = 0;
+    for (let x = -r; x <= r; x++) s += a[y * w + Math.min(w - 1, Math.max(0, x))];
+    for (let x = 0; x < w; x++) {
+      t[y * w + x] = s * k;
+      s += a[y * w + Math.min(w - 1, x + r + 1)] - a[y * w + Math.max(0, x - r)];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let s = 0;
+    for (let y = -r; y <= r; y++) s += t[Math.min(h - 1, Math.max(0, y)) * w + x];
+    for (let y = 0; y < h; y++) {
+      o[y * w + x] = s * k;
+      s += t[Math.min(h - 1, y + r + 1) * w + x] - t[Math.max(0, y - r) * w + x];
+    }
+  }
+  return o;
+}
+
+function blend(a, b) {  // two rooms of the same video, half way
+  if (!a || a.w !== b.w || a.h !== b.h) return b;
+  const mid = (x, y) => x.map((v, i) => (v + y[i] + 1) >> 1);
+  return {w: b.w, h: b.h, data: mid(a.data, b.data), lanes: mid(a.lanes, b.lanes)};
 }
 
 // ─── glyphs livery draws itself ─────────────────────────────────────────────

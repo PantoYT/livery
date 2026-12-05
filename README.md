@@ -233,7 +233,9 @@ starting points (`full`, `cutout`: its own colors on near black without a flat b
 `single`); the settings are the characters (`classic`, `lines`, `braille`, `blocks`, `kana`,
 `binary`), their size, where the color comes from, how much of it shows between them, contrast,
 glow, scanlines, the background, and an effect: `fall` sends streams of characters down the
-screen, lighting up what they run over (`speed` sets how fast). A picture with an effect is drawn
+screen where the picture is empty and behind what is in it, fewer in a column the more of it the
+picture fills (`speed` sets how fast). Empty is a flat backdrop, or else a calm part: sky, a bare
+wall. A picture with an effect is drawn
 24 times a second, and not at all while a window covers its monitor; without one it is drawn once.
 They are saved with the pack (`"ascii": {"size": 8}`). `kana` takes its katakana from MS Gothic
 or Yu Gothic, else from whatever font Windows falls back to for them.

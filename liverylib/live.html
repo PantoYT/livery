@@ -107,6 +107,7 @@ async function follow(){
     if (s.go && s.kind === "live" && s.ascii) {
       if (s.version !== version) {
         look = s.ascii; version = s.version; survey = true;
+        owner._look = null;  // another scene or other settings: its levels and room measured afresh, not mixed in
         if (visible) report();  // new settings: nothing to wait for
       }
       leaving = 0; held = false;

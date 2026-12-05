@@ -64,7 +64,12 @@ function draw(){
   } finally { frame.close(); }
   // the picture's levels are measured once (and again after a change of settings or of scene):
   // measuring them again and again made the scene jump now and then
-  engine.load(src, fw, fh, survey, owner); survey = false;
+  engine.load(src, fw, fh, survey, owner);
+  if (survey && look.effect && look.effect !== "none") {  // where the effect has room, for the log
+    const R = engine.look.room, open = R.lanes.reduce((a, b) => a + b, 0) / R.w / 255;
+    log("room for " + look.effect + ": " + Math.round(open * 100) + "% of the screen, by " + (engine.look.flat ? "the flat backdrop" : "detail"));
+  }
+  survey = false;
   engine.render(look, true, performance.now() / 1000 % 3600);  // the time of its effect (fall)
   out.transferFromImageBitmap(engine.bitmap());
   if (armed) {

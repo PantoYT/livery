@@ -15,9 +15,11 @@ addEventListener("error", e => fetch("/log?screen=%SCREEN%&t=%TOKEN%&msg=" + enc
 //
 // The page decides when its window shows. While this screen is live and switch.py has let it
 // (/live-state: "go"), it asks for frames ("ready") and shows the window at the first one that is
-// not a flat color (WE between two wallpapers). Leaving the scene it goes on drawing until
-// switch.py takes the go away (the next picture is up under its glass); then it hides the window
-// and stops the capture ("hide"), but stays: the next time the scene comes back WebView2 is warm.
+// not a flat color (WE between two wallpapers). Leaving the scene it goes on drawing until WE
+// tears the scene down (its first flat frame, ~0.1 s after the switch: dark grey, then black)
+// and holds its last frame of the scene from then on; once switch.py takes the go away (the next
+// picture is up under its glass) it hides the window and stops the capture ("hide"), but stays:
+// the next time the scene comes back WebView2 is warm.
 // It asks livery-live to quit only when the listener is gone.
 "use strict";
 const SCREEN = "%SCREEN%", T = "screen=" + encodeURIComponent(SCREEN) + "&t=%TOKEN%";
@@ -30,7 +32,7 @@ const buffers = [];
 const tiny = new OffscreenCanvas(8, 8), tc = tiny.getContext("2d", {willReadFrequently: true});
 let fw = 0, fh = 0, src = null, sc = null;
 let look = null, version = "", survey = true, newest = null, quitting = false;
-let active = false, armed = 0, visible = false;
+let active = false, armed = 0, visible = false, leaving = 0, held = false;
 const tell = m => window.ipc.postMessage(m);  // to livery-live (wry's window.ipc)
 const log = m => fetch("/log?" + T + "&msg=" + encodeURIComponent("live " + SCREEN + ": " + m)).catch(() => {});
 const quit = why => { if (!quitting) { quitting = true; log("quits: " + why); setTimeout(() => tell("quit"), 100); } };
@@ -39,7 +41,7 @@ const quit = why => { if (!quitting) { quitting = true; log("quits: " + why); se
 function flat(frame) {
   tc.drawImage(frame, 0, 0, 8, 8);
   const d = tc.getImageData(0, 0, 8, 8).data;
-  let lo = 255, hi = 0;
+  let lo = 765, hi = 0;  // R+G+B
   for (let i = 0; i < d.length; i += 4) { const v = d[i] + d[i + 1] + d[i + 2]; lo = Math.min(lo, v); hi = Math.max(hi, v); }
   return hi - lo < 36;
 }
@@ -51,6 +53,12 @@ function draw(){
   try {
     // waiting to show: not a flat frame, unless WE stays flat for 1.5 s (a scene that is one color)
     if (armed && flat(frame) && performance.now() - armed < 1500) return;
+    // leaving: WE is between the scene and the next wallpaper; drawing that would show it
+    if (leaving && !held && flat(frame)) {
+      held = true;
+      log("held its last frame of the scene " + Math.round(performance.now() - leaving) + " ms into the switch");
+    }
+    if (held) return;
     if (!src || src.width !== fw || src.height !== fh) { src = new OffscreenCanvas(fw, fh); sc = src.getContext("2d", {alpha: false}); }
     sc.drawImage(frame, 0, 0);
   } finally { frame.close(); }
@@ -101,15 +109,17 @@ async function follow(){
         look = s.ascii; version = s.version; survey = true;
         if (visible) report();  // new settings: nothing to wait for
       }
+      leaving = 0; held = false;
       if (!active) {  // the scene is on screen (again): frames, and the window at the first good one
         active = true; armed = performance.now(); survey = true;
         tell("ready");
       }
     } else if (s.go && active) {
-      // another pack is on its way here: the characters go on moving over WE's reload
+      // another pack is on its way here: the characters go on moving until WE drops the scene
+      if (!leaving) leaving = performance.now();
     } else if (active) {
       // the next picture is up under switch.py's glass, which waits for the window to go
-      active = false; armed = 0; visible = false;
+      active = false; armed = 0; visible = false; leaving = 0; held = false;
       tell("hide");
     }
     if (!seen) await pause(2000);

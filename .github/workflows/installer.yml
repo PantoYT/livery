@@ -33,6 +33,11 @@ jobs:
       - name: Inno Setup
         run: choco install innosetup --no-progress -y
 
+      # livery-live (live/, Rust; the runner has the MSVC toolchain): its own tests first
+      - name: cargo test
+        working-directory: live
+        run: cargo test --locked
+
       - name: Build the installer
         shell: pwsh
         run: ./installer/build.ps1
@@ -52,6 +57,8 @@ jobs:
           if (Test-Path "$app\install.ps1") { throw 'developer files leaked into the install' }
           & "$app\livery.cmd" version
           if ($LASTEXITCODE -ne 0) { throw 'livery.cmd version failed' }
+          & "$app\livery-live.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'livery-live.exe is missing or does not start' }
           $env:LIVERY_HOME = Join-Path $env:RUNNER_TEMP 'livery-home'
           & "$app\python\python.exe" "$app\livery.py" selftest
           if ($LASTEXITCODE -ne 0) { throw 'selftest failed in the installed copy' }

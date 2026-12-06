@@ -106,8 +106,9 @@ screen. Check:
   looks like the picture, up close the characters are sharp;
 - `s`, then with the arrows size 8 and 22, and the looks `cutout` and `single`: the panel stays
   open and each change shows within a second;
-- `livery ascii PACK chars=kana effect=fall`: streams of katakana run down over the picture; with
-  a window maximized over it the GPU use in Task Manager drops;
+- `livery ascii PACK chars=kana effect=fall`: streams of katakana run down over the picture, and
+  watched for a minute no column runs the same stream again; with a window maximized over it the
+  GPU use in Task Manager drops;
 - switching to other packs and back is as fast as with plain pictures;
 - `livery ascii new xmas tree` and switch to it: the tree turns, snow falls; with a window
   maximized over it the GPU use in Task Manager drops;

@@ -119,20 +119,32 @@ void main(){
 // match: glyph index, brightness, and the effect's light on the cell (0.5 = none)
 const F_MATCH = HEAD + `
 uniform sampler2D ink, shapes, prev, room, lanes; uniform ivec2 grid; uniform int count, mode, fx; uniform vec4 fit;
-uniform float contrast, keep, weight, vary, reach, joined, time;
+uniform float contrast, keep, weight, vary, reach, joined, time, epoch;
 float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-// fall: streams running down the screen, each with its own speed, length and gap. In about every
-// second column where the picture is empty, fewer the more of the column it fills; and they pass
-// behind what is there (room: 1 = empty). The light on this cell (0..1), brightest at the head.
+// fall: streams running down the screen. In about every second column where the picture is empty,
+// fewer the more of the column it fills; and they pass behind what is there (room: 1 = empty).
+// A column's time is cut in slots, one stream starting in each at most, and every slot draws its
+// own speed, length and start: a column never runs the same stream twice, so nothing is seen to
+// loop. A stream takes less than a slot, so only the one of the slot before can still be running.
+// A slot is a whole part of the hour time counts within (epoch = the hours before it): the hour
+// going round is a slot like any other. The light on this cell (0..1), brightest at the head.
 float fall(ivec2 cell, ivec2 size){
   if (fx != 1) return 0.0;
   vec2 c = vec2(cell), sz = vec2(size), uv = (c + 0.5) / sz * fit.xy + fit.zw;  // the cell on the picture
   float lane = hash(vec2(c.x, 7.0));
   if (lane < 1.0 - 0.55 * texture(lanes, vec2(uv.x, 0.5)).r) return 0.0;
-  float speed = 9.0 + 14.0 * hash(vec2(c.x, 3.0)), len = 8.0 + 22.0 * hash(vec2(c.x, 5.0));
-  float span = sz.y + len, head = mod(time * speed + lane * span * 3.0, span * (1.6 + lane));
-  float d = head - c.y;  // rows above the stream's head (row 0 is the top of the screen)
-  return d >= 0.0 && d < len ? pow(1.0 - d / len, 1.6) * texture(room, uv).r : 0.0;
+  float base = 9.0 + 14.0 * hash(vec2(c.x, 3.0));                      // the column's own pace, rows a second
+  float most = (sz.y + 30.0) / (0.75 * base);                          // the slowest, longest stream's way down
+  float n = max(1.0, floor(3600.0 / (most * (1.15 + 0.6 * lane)))), slot = 3600.0 / n;
+  float now = floor(time / slot), light = 0.0;
+  for (float k = now - 1.0; k <= now; k++) {
+    float g = mod(k + epoch * n, 8192.0);                              // the slot, counted over the hours
+    if (hash(vec2(c.x + 0.5, g)) < 0.12) continue;                      // now and then a slot without one
+    float speed = base * (0.75 + 0.5 * hash(vec2(c.x, g + 0.25))), len = 8.0 + 22.0 * hash(vec2(c.x, g + 0.5));
+    float d = (time - k * slot - hash(vec2(c.x, g + 0.75)) * slot) * speed - c.y;  // rows above the head (row 0 is the top)
+    if (d >= 0.0 && d < len) light = max(light, pow(1.0 - d / len, 1.6));
+  }
+  return light * texture(room, uv).r;
 }
 void main(){
   ivec2 cell = ivec2(gl_FragCoord.xy), n = grid; float s[12]; float hi = 0.0, sum = 0.0; int k = n.x * n.y;
@@ -442,14 +454,15 @@ class Ascii {
     return h;
   }
 
-  // One frame of a prepared picture, its effect at `time` seconds
+  // One frame of a prepared picture, its effect at `time` seconds (counted on from any start, not
+  // wrapped: the shader gets the time within the hour and the hours apart, so floats stay exact)
   frame(h, time = 0) {
-    const {key, o, A, cols, rows, matte, ink, full} = h;
+    const {key, o, A, cols, rows, matte, ink, full} = h, t = time * o.speed;
     // this frame's grid of cells and the last one, per key (a video keeps a glyph that still fits)
     const flip = this.flips[key] = this.flips[key] ? 0 : 1;
     const cells = this.target(`cells:${key}:${flip}`, cols, rows, {nearest: true}), prev = this.target(`cells:${key}:${1 - flip}`, cols, rows, {nearest: true});
     this.run("match", cells, {ink, shapes: A.shapes, prev, grid: A.grid, count: A.count, contrast: TUNE.shape, weight: TUNE.weight, vary: full ? 0 : TUNE.vary, reach: TUNE.reach, joined: TUNE.joined,
-                              fx: FX_ID[o.effect] || 0, time: time * o.speed, fit: h.fit, room: h.room || A.shapes, lanes: h.lanes || A.shapes, mode: o.chars === "braille" ? 1 : o.chars === "binary" ? 2 : 0, keep: h.keep ? TUNE.keep : 0});
+                              fx: FX_ID[o.effect] || 0, time: t % 3600, epoch: Math.floor(t / 3600), fit: h.fit, room: h.room || A.shapes, lanes: h.lanes || A.shapes, mode: o.chars === "braille" ? 1 : o.chars === "binary" ? 2 : 0, keep: h.keep ? TUNE.keep : 0});
     this.paint(o, A, cells, matte, h.lod);
   }
 

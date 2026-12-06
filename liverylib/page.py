@@ -67,7 +67,7 @@ const queued = new Set();   // versions waiting to be drawn ahead
 const live = new Set();     // layers that draw every frame
 let drawing = Promise.resolve(), engine = null, asciiError = "", fpsLimit = 60, layers = 0;
 const moving = look => LiveryAscii.EFFECTS[look.effect] > 0;  // a picture with an effect (fall) is drawn again and again
-const clock = () => performance.now() / 1000 % 3600;           // an effect's time; an hour round, so floats stay exact
+const clock = () => performance.now() / 1000;                  // an effect's time, in seconds
 let paused = false, told = false, covered = false, watching = false;
 function asciiFailed(e){
   if (e && e.picture) return;   // a file that can't be read is that file's problem

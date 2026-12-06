@@ -70,7 +70,7 @@ function draw(){
     log("room for " + look.effect + ": " + Math.round(open * 100) + "% of the screen, by " + (engine.look.flat ? "the flat backdrop" : "detail"));
   }
   survey = false;
-  engine.render(look, true, performance.now() / 1000 % 3600);  // the time of its effect (fall)
+  engine.render(look, true, performance.now() / 1000);  // the time of its effect (fall)
   out.transferFromImageBitmap(engine.bitmap());
   if (armed) {
     log("shown after " + Math.round(performance.now() - armed) + " ms");

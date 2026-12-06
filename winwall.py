@@ -322,6 +322,29 @@ def hide_web_wallpaper(rect: tuple[int, int, int, int], wait: float = 0.3) -> in
     return len(found)
 
 
+def place_low(hwnd, host, flags: int) -> bool:
+    """Put hwnd right above host (the desktop window), below every app. SetWindowPos puts a
+    window behind the one it is inserted after, so after the one right above host. A window of a
+    process with more rights can't be ordered against (access denied), and after logon an elevated
+    app's hidden helper window often sits right there: then after the next one up. False: no window
+    to go after, only topmost ones are above host."""
+    user32 = ctypes.windll.user32
+    user32.GetWindow.restype = wintypes.HWND
+    user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                    ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    above = user32.GetWindow(host, 3)  # GW_HWNDPREV
+    for _ in range(256):
+        if above == hwnd:  # there already: apply the flags (show it) where it is
+            return bool(user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, flags | 0x0004))  # NOZORDER
+        if not above or user32.GetWindowLongW(above, -20) & 0x8:  # WS_EX_TOPMOST
+            return False
+        if user32.SetWindowPos(hwnd, above, 0, 0, 0, 0, flags):
+            return True
+        above = user32.GetWindow(above, 3)
+    return False
+
+
 class Glass:
     """glass = Glass(rect); glass.open() → True if it is up; ...reload...; glass.fade(350).
 
@@ -497,14 +520,10 @@ class Glass:
             # invisible to screen capture: livery's own grabs see what WE draws beneath it
             user32.SetWindowDisplayAffinity(wintypes.HWND(hwnd), 0x11)  # WDA_EXCLUDEFROMCAPTURE
             # Right above the desktop window that carries the wallpaper: every app stays on top.
-            # SetWindowPos puts hwnd BEHIND insert_after, so insert after the window above host.
-            user32.GetWindow.restype = wintypes.HWND
-            user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
-            above = user32.GetWindow(host, 3)  # GW_HWNDPREV
-            user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
-                                            ctypes.c_int, ctypes.c_int, wintypes.UINT]
-            user32.SetWindowPos(hwnd, above or wintypes.HWND(1), 0, 0, 0, 0,
-                                0x0001 | 0x0002 | 0x0010 | 0x0040)  # NOSIZE|NOMOVE|NOACTIVATE|SHOWWINDOW
+            # Else at the bottom (behind the desktop, unseen), never above the apps.
+            flags = 0x0001 | 0x0002 | 0x0010 | 0x0040  # NOSIZE|NOMOVE|NOACTIVATE|SHOWWINDOW
+            if not place_low(hwnd, host, flags):
+                user32.SetWindowPos(hwnd, wintypes.HWND(1), 0, 0, 0, 0, flags)  # HWND_BOTTOM
             user32.UpdateWindow(hwnd)
             self.hwnd = hwnd
         self.ready.set()

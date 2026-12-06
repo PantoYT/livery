@@ -150,26 +150,43 @@ fn desktop(rect: RECT) -> HWND {
     }
 }
 
+/// Put this window right above the desktop, below every app. SetWindowPos puts it behind the
+/// window it is inserted after, so after the one right above the desktop. A window of a process
+/// with more rights than this one can't be ordered against (access denied), and after logon an
+/// elevated app's hidden helper window often sits right there (FanControl, a hardware monitor):
+/// then after the next one up. Returns how many windows it went past, or None when there is no
+/// window to go after: this one is there already, or only topmost windows are above the desktop.
+unsafe fn place_low(me: HWND, desk: HWND, flags: u32) -> Option<usize> {
+    let mut above = unsafe { GetWindow(desk, GW_HWNDPREV) };
+    for passed in 0..256 {
+        if above.is_null() || above == me || unsafe { GetWindowLongW(above, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST != 0 {
+            return None;
+        }
+        if unsafe { SetWindowPos(me, above, 0, 0, 0, 0, flags) } != 0 {
+            return Some(passed);
+        }
+        above = unsafe { GetWindow(above, GW_HWNDPREV) };
+    }
+    None
+}
+
 /// Keep this window the lowest one above the desktop. A taskbar that Explorer takes for covered
 /// by a full-screen window loses "topmost" and is put right above the desktop, which would be
 /// under this window; so whatever sits right above the desktop goes above this window.
 unsafe fn keep_low(me: HWND, desk: HWND) {
-    let above = unsafe { GetWindow(desk, GW_HWNDPREV) };
-    if above.is_null() || above == me || unsafe { GetWindowLongW(above, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST != 0 {
-        return;
-    }
-    unsafe { SetWindowPos(me, above, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    unsafe { place_low(me, desk, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
 }
 
 /// Show this window where keep_low keeps it, in one step. Shown first and moved down after, it
 /// was on top of every window for a moment: a flash of characters over livery's glass and the apps.
 unsafe fn show_low(me: HWND, desk: HWND) {
-    let above = unsafe { GetWindow(desk, GW_HWNDPREV) };
     let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
-    if above.is_null() || above == me || unsafe { GetWindowLongW(above, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST != 0 {
-        unsafe { SetWindowPos(me, null_mut(), 0, 0, 0, 0, flags | SWP_NOZORDER) };
-    } else {
-        unsafe { SetWindowPos(me, above, 0, 0, 0, 0, flags) };
+    match unsafe { place_low(me, desk, flags) } {
+        Some(0) => {}
+        Some(n) => println!("shown above {n} window(s) of a process with more rights, right above the desktop"),
+        None => unsafe {
+            SetWindowPos(me, null_mut(), 0, 0, 0, 0, flags | SWP_NOZORDER);
+        },
     }
 }
 
@@ -365,7 +382,11 @@ unsafe fn run(args: Args) -> i32 {
                         code = 4;
                         break;
                     }
-                    if shown {
+                    if shown && IsWindowVisible(hwnd) == 0 {
+                        // shown, yet hidden: showing it failed, or something else hid it
+                        println!("the window was hidden though the page shows it: shown again");
+                        show_low(hwnd, desk);
+                    } else if shown {
                         keep_low(hwnd, desk);
                     }
                 }

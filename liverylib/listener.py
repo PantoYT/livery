@@ -17,6 +17,40 @@ from . import auto as autopacks
 from .bake import BakeError, bake, ffmpeg_ok
 
 
+WE_AFTER_RESUME = (20, 40, 60)  # seconds between looks for Wallpaper Engine after a resume
+
+
+def we_running() -> bool:
+    """Is wallpaper64.exe / wallpaper32.exe up? True when that can't be told: better not start a second."""
+    try:
+        r = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, text=True,
+                           errors="replace", timeout=30, creationflags=NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    out = r.stdout.lower()
+    return r.returncode != 0 or '"wallpaper64.exe"' in out or '"wallpaper32.exe"' in out
+
+
+def revive_we(data: dict, pack: str | None, running=we_running, exe=None, sleep=None) -> str | None:
+    """A sleep/resume can leave Wallpaper Engine gone, and with it every wallpaper it draws.
+    Start it again if the current pack is Wallpaper Engine's. What was done, or None."""
+    import time
+    p = data.get("packs", {}).get(pack)
+    if p is None or (p.get("engine") or engine_of(data)) != "we":
+        return None
+    exe = exe or we_exe()
+    for wait in WE_AFTER_RESUME:
+        (sleep or time.sleep)(wait)
+        if running():
+            continue  # it can still die a while after the resume
+        try:
+            subprocess.Popen([str(exe)], cwd=str(exe.parent), creationflags=0x00000008 | 0x00000200)
+        except OSError as e:
+            return f"Wallpaper Engine was gone after the resume and didn't start: {e}"
+        return "Wallpaper Engine was gone after the resume: started it"
+    return None
+
+
 def listen() -> None:
     """Hotkey listener. The palette goes out immediately in the key thread; the wallpaper in
     its own thread, last-wins — several quick presses give ONE WE call, not a queue of scene
@@ -363,6 +397,21 @@ def listen() -> None:
 
     threading.Thread(target=keep_warm, daemon=True).start()
 
+    reviving = threading.Lock()  # one look after Wallpaper Engine at a time
+
+    def after_resume() -> None:
+        if not reviving.acquire(blocking=False):
+            return
+        try:
+            cur = json.loads(config.CURRENT.read_text(encoding="utf-8"))
+            note = revive_we(load_packs(), cur.get("pack"))
+            if note:
+                print(f"{datetime.datetime.now():%H:%M:%S} {note}")
+        except Exception as e:  # never let it take the listener down
+            print("  resume:", e)
+        finally:
+            reviving.release()
+
     def power_proc(hwnd, message, wparam, lparam):
         if message == WM_QUERYENDSESSION:
             # The first sign of a shutdown: start now, in the background — WM_ENDSESSION comes
@@ -384,6 +433,7 @@ def listen() -> None:
             elif wparam == PBT_APMRESUMEAUTOMATIC:  # sent on every resume, with or without a user
                 print(f"{datetime.datetime.now():%H:%M:%S} resume")
                 threading.Thread(target=restore_leds, daemon=True).start()
+                threading.Thread(target=after_resume, daemon=True).start()
             return 1
         return user32.DefWindowProcW(hwnd, message, wparam, lparam)
 
